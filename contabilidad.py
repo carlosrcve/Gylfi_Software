@@ -15814,6 +15814,191 @@ def validar_rango_fiscal_activo(rango: dict | None, umbral_aviso: int = 10) -> d
         "alerta_pocos": alerta_pocos,
     }
 
+def existe_asiento_contable(conn, n_comprobante: str = "", referencia: str = "") -> tuple[bool, str]:
+    """
+    Verifica si ya existe un asiento en `asientos_contables` con el mismo `n_comprobante`
+    o la misma `referencia` (excluyendo comprobantes reverso `REV-`).
+    Retorna `(existe, detalle_encontrado)`.
+    """
+    n_comp = str(n_comprobante or "").strip()
+    ref = str(referencia or "").strip()
+
+    with conn.cursor() as cur:
+        if n_comp:
+            cur.execute(
+                """
+                SELECT n_comprobante, COUNT(*) AS filas
+                FROM asientos_contables
+                WHERE TRIM(n_comprobante) = %s
+                GROUP BY n_comprobante
+                LIMIT 1
+                """,
+                (n_comp,),
+            )
+            row = cur.fetchone()
+            if row:
+                return True, f"Comprobante '{row[0]}' ya registrado ({row[1]} líneas)."
+
+        if ref:
+            cur.execute(
+                """
+                SELECT n_comprobante, COUNT(*) AS filas
+                FROM asientos_contables
+                WHERE TRIM(referencia) = %s
+                  AND UPPER(COALESCE(n_comprobante, '')) NOT LIKE 'REV-%%'
+                GROUP BY n_comprobante
+                LIMIT 1
+                """,
+                (ref,),
+            )
+            row_ref = cur.fetchone()
+            if row_ref:
+                return True, f"Referencia '{ref}' ya contabilizada en el comprobante '{row_ref[0]}' ({row_ref[1]} líneas)."
+
+    return False, ""
+
+def evaluar_cuadre_asiento(lineas: list[dict], tolerancia: float = 0.01) -> dict:
+    """
+    Calcula el total del DEBE, total del HABER y la diferencia (DEBE - HABER)
+    a partir de una lista de dicts con claves 'debe' y 'haber'.
+    """
+    total_debe = round(sum(float(r.get("debe") or 0.0) for r in (lineas or [])), 2)
+    total_haber = round(sum(float(r.get("haber") or 0.0) for r in (lineas or [])), 2)
+    diferencia = round(total_debe - total_haber, 2)
+    cuadrado = abs(diferencia) <= tolerancia
+    return {
+        "total_debe": total_debe,
+        "total_haber": total_haber,
+        "diferencia": diferencia,
+        "cuadrado": cuadrado,
+    }
+
+def sincronizar_estado_asiento_documento(
+    session_state,
+    flag_key: str,
+    doc_token_key: str,
+    nuevo_token: str,
+    forzar_reset: bool = False,
+) -> None:
+    """
+    Resetea `flag_key` (`mostrar_asiento_fd` / `mostrar_asiento_nc`) a `False`
+    si `forzar_reset` es True o si cambió el documento de referencia (`nuevo_token`).
+    """
+    token_anterior = session_state.get(doc_token_key)
+    if forzar_reset or (token_anterior is not None and token_anterior != nuevo_token):
+        session_state[flag_key] = False
+    session_state[doc_token_key] = nuevo_token
+
+
+def _mapa_productos_fd(productos_cat: list[dict]) -> tuple[dict, dict]:
+    por_codigo = {}
+    por_desc = {}
+    for p in productos_cat or []:
+        cod = str(p.get("codigo_item") or "").strip()
+        desc = str(p.get("descripcion") or "").strip()
+        und = str(p.get("unidad") or "Unidad").strip() or "Unidad"
+        try:
+            precio = round(float(p.get("precio_unitario_bs") or 0.0), 2)
+        except (TypeError, ValueError):
+            precio = 0.0
+        alic = str(p.get("alicuota") or "G").strip().upper()
+        if alic not in ("G", "E", "R"):
+            alic = "G"
+
+        item = {
+            "codigo_item": cod,
+            "descripcion": desc,
+            "unidad": und,
+            "precio_unitario_bs": precio,
+            "alicuota": alic,
+        }
+        if cod:
+            por_codigo[cod.upper()] = item
+        if desc:
+            por_desc[desc.lower()] = item
+    return por_codigo, por_desc
+
+
+def sincronizar_fila_catalogo(df_nuevo: pd.DataFrame, df_prev: pd.DataFrame | None, productos_cat: list[dict]) -> tuple[pd.DataFrame, bool]:
+    if df_nuevo is None or df_nuevo.empty:
+        return df_nuevo, False
+
+    por_codigo, por_desc = _mapa_productos_fd(productos_cat)
+    df_out = df_nuevo.copy()
+    cambio = False
+
+    for idx, row in df_out.iterrows():
+        cod_now = str(row.get("codigo_item") or "").strip()
+        desc_now = str(row.get("descripcion") or "").strip()
+
+        cod_old = str(df_prev.loc[idx].get("codigo_item") or "").strip() if (df_prev is not None and idx in df_prev.index) else ""
+        desc_old = str(df_prev.loc[idx].get("descripcion") or "").strip() if (df_prev is not None and idx in df_prev.index) else ""
+
+        prod = None
+        if cod_now and cod_now.upper() != cod_old.upper():
+            prod = por_codigo.get(cod_now.upper())
+        elif desc_now and desc_now.lower() != desc_old.lower():
+            prod = por_desc.get(desc_now.lower())
+
+        if prod:
+            df_out.at[idx, "codigo_item"] = prod["codigo_item"]
+            df_out.at[idx, "descripcion"] = prod["descripcion"]
+            df_out.at[idx, "unidad"] = prod["unidad"]
+            df_out.at[idx, "precio_unitario_bs"] = prod["precio_unitario_bs"]
+            df_out.at[idx, "alicuota"] = prod["alicuota"]
+            cambio = True
+
+    return df_out, cambio
+
+
+def obtener_documentos_contabilizados(conn) -> set[str]:
+    """
+    Devuelve un conjunto normalizado (mayúsculas, sin espacios) con los identificadores
+    de documentos o comprobantes presentes en `asientos_contables`.
+    """
+    docs_contab: set[str] = set()
+    if conn is None:
+        return docs_contab
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT n_comprobante, referencia, descripcion FROM asientos_contables")
+            for n_comp, ref, desc in cur.fetchall() or []:
+                for val in (n_comp, ref, desc):
+                    txt = str(val or "").strip().upper()
+                    if txt:
+                        docs_contab.add(txt)
+                        # Soporta comprobantes tipo AST-000123 o AST-NC-000123
+                        if txt.startswith("AST-NC-"):
+                            docs_contab.add(txt.removeprefix("AST-NC-").strip())
+                        elif txt.startswith("AST-"):
+                            docs_contab.add(txt.removeprefix("AST-").strip())
+    except Exception:
+        pass
+
+    return docs_contab
+
+
+def estado_contable_documento(doc: dict, docs_contabilizados: set[str], prefijo_ast: str = "AST-") -> str:
+    """
+    Retorna '✅ Contabilizado' o '⏳ Pendiente' según si el documento ya figura
+    en `asientos_contables`.
+    """
+    n_doc = str((doc or {}).get("n_documento") or "").strip().upper()
+    n_ctrl = str((doc or {}).get("n_control") or "").strip().upper()
+    candidatos = {
+        c for c in (
+            n_doc,
+            n_ctrl,
+            f"{prefijo_ast}{n_doc}" if n_doc else "",
+            f"{prefijo_ast}{n_ctrl}" if n_ctrl else "",
+        )
+        if c
+    }
+    if candidatos & docs_contabilizados:
+        return "✅ Contabilizado"
+    return "⏳ Pendiente"
+
 def gestionar_sidebar():
     user_rol = str(st.session_state.get('rol', 'admin')).strip().lower()
     user_id = st.session_state.get('user_id', st.session_state.get('cliente_id', 'N/A'))
@@ -29702,6 +29887,23 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                             }
                         ])
 
+                    key_df_items = f"fd_items_df_{db_actual}"
+                    key_df_prev = f"fd_items_prev_{db_actual}"
+
+                    if key_df_items not in st.session_state:
+                        st.session_state[key_df_items] = pd.DataFrame([{
+                            "codigo_item": "",
+                            "descripcion": "",
+                            "unidad": unidades_opts[0] if unidades_opts else "Unidad",
+                            "cantidad": 1.0,
+                            "precio_unitario_bs": 0.0,
+                            "descuento_pct": 0.0,
+                            "alicuota": "G",
+                        }])
+
+                    if key_df_prev not in st.session_state:
+                        st.session_state[key_df_prev] = st.session_state[key_df_items].copy()
+
                     df_editado = st.data_editor(
                         st.session_state[key_df_items],
                         num_rows="dynamic",
@@ -29716,11 +29918,22 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                             "descuento_pct": st.column_config.NumberColumn("% Desc.", min_value=0.0, max_value=100.0, step=1.0, format="%.2f"),
                             "alicuota": st.column_config.SelectboxColumn("Alíc.", options=["G", "E", "R"]),
                         },
-                        key="fd_editor_lineas",
+                        key=f"fd_editor_lineas_{db_actual}",
                     )
 
+                    df_sincronizado, hubo_cambios = sincronizar_fila_catalogo(
+                        df_editado,
+                        st.session_state[key_df_prev],
+                        productos_cat,
+                    )
+                    st.session_state[key_df_items] = df_sincronizado.copy()
+                    st.session_state[key_df_prev] = df_sincronizado.copy()
+
+                    if hubo_cambios:
+                        st.rerun()
+
                     lineas_validas = [
-                        r for r in df_editado.to_dict(orient="records")
+                        r for r in df_sincronizado.to_dict(orient="records")
                         if str(r.get("descripcion") or "").strip() and float(r.get("cantidad") or 0) > 0
                     ]
                     totales = calcular_totales_factura(lineas_validas, tasa_bcv=tasa_bcv, aplica_igtf=aplica_igtf)
@@ -29745,7 +29958,7 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                     if st.button("🚀 Emitir Factura Digital (Guardar + XML + PDF)", type="primary", use_container_width=True, key="btn_emitir_fd"):
                         if not estado_rango["valido"]:
                             st.error(f"❌ No se puede emitir: {estado_rango['motivo']}")
-                        if not cliente_rif.strip() or not cliente_nombre.strip():
+                        elif not cliente_rif.strip() or not cliente_nombre.strip():
                             st.error("❌ Debes indicar el RIF/C.I. y el Nombre o Razón Social del cliente.")
                         elif not lineas_validas:
                             st.error("❌ Agrega al menos un ítem válido con descripción y cantidad mayor a cero.")
@@ -29790,6 +30003,7 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                                 "totales": totales,
                             }
                             st.session_state[f"mostrar_asiento_fd_{db_actual}"] = False
+                            st.session_state[f"doc_token_asiento_fd_{db_actual}"] = f"EMITIDA:{fac_id}:{n_doc_emitido}"
                             st.success(f"✅ Factura **{n_doc_emitido}** emitida con N° de Control **{n_ctrl_emitido}** (ID #{fac_id}).")
 
                     ultima_fac = st.session_state.get(f"ultima_factura_emitida_{db_actual}")
@@ -29912,10 +30126,37 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                     st.markdown("#### 5. Procesamiento de Asiento Contable")
 
                     key_ver_asiento = f"mostrar_asiento_fd_{db_actual}"
+                    key_token_asiento = f"doc_token_asiento_fd_{db_actual}"
                     if key_ver_asiento not in st.session_state:
                         st.session_state[key_ver_asiento] = False
 
                     fac_ref_asiento = ultima_fac if ultima_fac else (filas_f[0] if filas_f else None)
+                    if fac_ref_asiento:
+                        token_actual_fd = (
+                            f"ULTIMA:{fac_ref_asiento.get('id')}:{fac_ref_asiento.get('n_documento')}"
+                            if ultima_fac
+                            else f"HIST:{fac_sel.get('id') if 'fac_sel' in locals() and fac_sel else fac_ref_asiento.get('id')}"
+                        )
+                    else:
+                        token_actual_fd = f"BORRADOR:{_rif_sin_guion(cliente_rif)}:{totales.get('total_bs', 0.0)}"
+
+                    sincronizar_estado_asiento_documento(
+                        session_state=st.session_state,
+                        flag_key=key_ver_asiento,
+                        doc_token_key=key_token_asiento,
+                        nuevo_token=token_actual_fd,
+                    )
+
+                    docs_contabilizados_fd = obtener_documentos_contabilizados(conn_fd)
+                    if fac_ref_asiento:
+                        estado_contab_fd = estado_contable_documento(fac_ref_asiento, docs_contabilizados_fd, prefijo_ast="AST-")
+                        st.caption(
+                            f"Documento activo: **{fac_ref_asiento.get('n_documento') or 'Borrador'}** — "
+                            f"Estado contable: **{estado_contab_fd}**"
+                        )
+                    else:
+                        st.caption("Estado contable: **⏳ Pendiente** (sin documento emitido seleccionado)")
+
                     tot_ref_asiento = (
                         ultima_fac["totales"]
                         if (ultima_fac and ultima_fac.get("totales"))
@@ -29960,13 +30201,6 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                         if not cuentas_cliente_opts:
                             cuentas_cliente_opts = ["Sin cuenta en clientes_comerciales"]
 
-                        monto_total_debe = round(float(tot_ref_asiento.get("total_bs") or 0.0), 2)
-                        monto_iva_igtf_haber = round(
-                            float(tot_ref_asiento.get("iva_16_bs") or 0.0) + float(tot_ref_asiento.get("igtf_3_bs") or 0.0),
-                            2,
-                        )
-                        monto_base_ingreso_haber = round(float(tot_ref_asiento.get("base_imponible_16_bs") or 0.0), 2)
-
                         n_comp_def = f"AST-{fac_ref_asiento['n_documento']}" if fac_ref_asiento else f"AST-{datetime.now().strftime('%Y%m%d%H%M')}"
                         ref_def = str(fac_ref_asiento.get("n_control") or fac_ref_asiento.get("n_documento") or "") if fac_ref_asiento else ""
                         fecha_ast_def = fac_ref_asiento.get("fecha_emision") if fac_ref_asiento and fac_ref_asiento.get("fecha_emision") else fecha_emision
@@ -30008,60 +30242,148 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                                 key=f"ast_sb_ingreso_{db_actual}",
                             )
 
-                        df_frente_asiento = pd.DataFrame([
+                        s4, s5 = st.columns(2)
+                        with s4:
+                            cta_haber_exento = st.selectbox(
+                                "4. Cuenta Monto Exento / Ingreso Exento (HABER — `plan_cuentas`)",
+                                options=cuentas_plan_opts,
+                                key=f"ast_sb_exento_{db_actual}",
+                            )
+                        with s5:
+                            cta_haber_reducida_r = st.selectbox(
+                                "5. Cuenta Base Alícuota Reducida R / Ingreso (HABER — `plan_cuentas`)",
+                                options=cuentas_plan_opts,
+                                key=f"ast_sb_reducida_r_{db_actual}",
+                            )
+
+                        # --- Construcción de líneas considerando Base 16%, Exento y Alícuota R ---
+                        monto_total_debe = round(float(tot_ref_asiento.get("total_bs") or 0.0), 2)
+                        monto_base_16_haber = round(float(tot_ref_asiento.get("base_imponible_16_bs") or 0.0), 2)
+                        monto_exento_haber = round(float(tot_ref_asiento.get("exento_bs") or 0.0), 2)
+                        monto_reducida_r_haber = round(
+                            float(
+                                tot_ref_asiento.get("base_reducida_bs")
+                                or tot_ref_asiento.get("alicuota_r_bs")
+                                or tot_ref_asiento.get("reducida_bs")
+                                or 0.0
+                            ),
+                            2,
+                        )
+                        monto_iva_igtf_haber = round(
+                            float(tot_ref_asiento.get("iva_16_bs") or 0.0)
+                            + float(tot_ref_asiento.get("igtf_3_bs") or 0.0),
+                            2,
+                        )
+
+                        lineas_preview = [
                             {
                                 "cuenta_contable": cta_debe_total,
                                 "concepto": "Total Factura (Bs.)",
-                                "debe": f"{monto_total_debe:,.2f}",
-                                "haber": "0.00",
-                            },
-                            {
-                                "cuenta_contable": cta_haber_impuestos,
-                                "concepto": "IVA 16% + IGTF 3% (Bs.)",
-                                "debe": "0.00",
-                                "haber": f"{monto_iva_igtf_haber:,.2f}",
+                                "debe": monto_total_debe,
+                                "haber": 0.0,
                             },
                             {
                                 "cuenta_contable": cta_haber_ingreso,
                                 "concepto": "Base Imponible 16% / Ingreso (Bs.)",
-                                "debe": "0.00",
-                                "haber": f"{monto_base_ingreso_haber:,.2f}",
+                                "debe": 0.0,
+                                "haber": monto_base_16_haber,
                             },
+                            {
+                                "cuenta_contable": cta_haber_exento,
+                                "concepto": "Monto Exento / Ingreso Exento (Bs.)",
+                                "debe": 0.0,
+                                "haber": monto_exento_haber,
+                            },
+                            {
+                                "cuenta_contable": cta_haber_reducida_r,
+                                "concepto": "Base Alícuota Reducida (R) / Ingreso (Bs.)",
+                                "debe": 0.0,
+                                "haber": monto_reducida_r_haber,
+                            },
+                            {
+                                "cuenta_contable": cta_haber_impuestos,
+                                "concepto": "IVA 16% + IGTF 3% (Bs.)",
+                                "debe": 0.0,
+                                "haber": monto_iva_igtf_haber,
+                            },
+                        ]
+
+                        cuadre = evaluar_cuadre_asiento(lineas_preview)
+
+                        df_frente_asiento = pd.DataFrame([
+                            {
+                                "cuenta_contable": r["cuenta_contable"],
+                                "concepto": r["concepto"],
+                                "debe": _fmt_ve_num(r["debe"], 2),
+                                "haber": _fmt_ve_num(r["haber"], 2),
+                            }
+                            for r in lineas_preview
                         ])
                         st.dataframe(df_frente_asiento, use_container_width=True, hide_index=True)
 
-                        if st.button("💾 Guardar Asiento Contable", type="primary", use_container_width=True, key=f"btn_guardar_asiento_{db_actual}"):
-                            lineas_a_guardar = [
-                                {
-                                    "concepto_linea": "Total Factura (Bs.)",
-                                    "cuenta_contable": cta_debe_total,
-                                    "debe": monto_total_debe,
-                                    "haber": 0.0,
-                                },
-                                {
-                                    "concepto_linea": "IVA 16% + IGTF 3% (Bs.)",
-                                    "cuenta_contable": cta_haber_impuestos,
-                                    "debe": 0.0,
-                                    "haber": monto_iva_igtf_haber,
-                                },
-                                {
-                                    "concepto_linea": "Base Imponible 16% / Ingreso (Bs.)",
-                                    "cuenta_contable": cta_haber_ingreso,
-                                    "debe": 0.0,
-                                    "haber": monto_base_ingreso_haber,
-                                },
-                            ]
-                            registrar_asiento_factura(
-                                conn=conn_fd,
-                                n_comprobante=n_comprobante_inp.strip(),
-                                fecha_asiento=fecha_asiento_inp,
-                                referencia=referencia_inp.strip(),
-                                descripcion_base=descripcion_ast_inp.strip(),
-                                plan_cuentas_label=plan_cuentas_inp.strip() or "plan_cuentas",
-                                lineas_asiento=lineas_a_guardar,
-                                bloqueado=1,
+                        # --- Cuadre contable explícito antes de guardar ---
+                        st.markdown("##### ⚖️ Cuadre Contable del Asiento")
+                        c_q1, c_q2, c_q3 = st.columns(3)
+                        c_q1.metric("Total DEBE (Bs.)", _fmt_ve_num(cuadre["total_debe"], 2))
+                        c_q2.metric("Total HABER (Bs.)", _fmt_ve_num(cuadre["total_haber"], 2))
+                        c_q3.metric("Diferencia DEBE - HABER (Bs.)", _fmt_ve_num(cuadre["diferencia"], 2))
+
+                        if not cuadre["cuadrado"]:
+                            st.error(
+                                f"❌ Asiento descuadrado: Diferencia de **{_fmt_ve_num(cuadre['diferencia'], 2)} Bs.** "
+                                f"(DEBE: {_fmt_ve_num(cuadre['total_debe'], 2)} | HABER: {_fmt_ve_num(cuadre['total_haber'], 2)}). "
+                                "Revisa las bases (16%, Exento, Alícuota R), impuestos o cuentas antes de guardar."
                             )
-                            st.success(f"✅ Asiento contable **{n_comprobante_inp.strip()}** guardado en `asientos_contables`.")
+                        else:
+                            st.success("✅ Asiento cuadrado (`DEBE == HABER`, diferencia `0,00` Bs.). Listo para guardar.")
+
+                        if st.button(
+                            "💾 Guardar Asiento Contable",
+                            type="primary",
+                            use_container_width=True,
+                            disabled=not cuadre["cuadrado"],
+                            key=f"btn_guardar_asiento_{db_actual}",
+                        ):
+                            n_comp_limpio = n_comprobante_inp.strip()
+                            ref_limpia = referencia_inp.strip()
+
+                            if not n_comp_limpio:
+                                st.error("❌ Indica el número de comprobante (`n_comprobante`) antes de guardar.")
+                            elif not cuadre["cuadrado"]:
+                                st.error(
+                                    f"❌ No se puede guardar un asiento descuadrado (Diferencia: {_fmt_ve_num(cuadre['diferencia'], 2)} Bs.)."
+                                )
+                            else:
+                                ya_existe, detalle_dup = existe_asiento_contable(
+                                    conn=conn_fd,
+                                    n_comprobante=n_comp_limpio,
+                                    referencia=ref_limpia,
+                                )
+                                if ya_existe:
+                                    st.warning(f"⚠️ No se guardó para evitar duplicados: {detalle_dup}")
+                                else:
+                                    lineas_a_guardar = [
+                                        {
+                                            "concepto_linea": r["concepto"],
+                                            "cuenta_contable": r["cuenta_contable"],
+                                            "debe": r["debe"],
+                                            "haber": r["haber"],
+                                        }
+                                        for r in lineas_preview
+                                        if (r["debe"] > 0 or r["haber"] > 0)
+                                    ]
+                                    registrar_asiento_factura(
+                                        conn=conn_fd,
+                                        n_comprobante=n_comp_limpio,
+                                        fecha_asiento=fecha_asiento_inp,
+                                        referencia=ref_limpia,
+                                        descripcion_base=descripcion_ast_inp.strip(),
+                                        plan_cuentas_label=plan_cuentas_inp.strip() or "plan_cuentas",
+                                        lineas_asiento=lineas_a_guardar,
+                                        bloqueado=1,
+                                    )
+                                    st.success(f"✅ Asiento contable **{n_comp_limpio}** guardado en `asientos_contables`.")
+                                    st.rerun()
 
                 # =====================================================================
                 # PESTAÑA 2: NOTAS DE CRÉDITO
@@ -30264,7 +30586,7 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                     if st.button("↩️ Emitir Nota de Crédito (Guardar + XML + PDF)", type="primary", use_container_width=True, key=f"btn_emitir_nc_{db_actual}"):
                         if not estado_rango["valido"]:
                             st.error(f"❌ No se puede emitir: {estado_rango['motivo']}")
-                        if not factura_afectada:
+                        elif not factura_afectada:
                             st.error("❌ Debes seleccionar la factura afectada.")
                         elif not nc_cli_rif.strip() or not nc_cli_nom.strip():
                             st.error("❌ Debes indicar RIF/C.I. y Razón Social del cliente.")
@@ -30325,6 +30647,7 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                                 "totales": nc_totales,
                             }
                             st.session_state[f"mostrar_asiento_nc_{db_actual}"] = False
+                            st.session_state[f"doc_token_asiento_nc_{db_actual}"] = f"EMITIDA_NC:{nc_id}:{nc_num}"
                             st.success(
                                 f"✅ Nota de Crédito **{nc_num}** emitida (Control **{nc_ctrl}**) "
                                 f"afectando Factura **{factura_afectada['n_documento']}**."
@@ -30444,7 +30767,7 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                             )
                     else:
                         st.info("Aún no hay Notas de Crédito emitidas para esta empresa.")
-
+                        
                     # =============================================================
                     # FLUJO DE ASIENTO CONTABLE AL FINAL DE LA NOTA DE CRÉDITO
                     # =============================================================
@@ -30452,10 +30775,38 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                     st.markdown("#### 5. Procesamiento de Asiento Contable")
 
                     key_ver_asiento_nc = f"mostrar_asiento_nc_{db_actual}"
+                    key_token_asiento_nc = f"doc_token_asiento_nc_{db_actual}"
                     if key_ver_asiento_nc not in st.session_state:
                         st.session_state[key_ver_asiento_nc] = False
 
                     nc_ref_asiento = ultima_nc if ultima_nc else (filas_nc[0] if filas_nc else None)
+                    if nc_ref_asiento:
+                        token_actual_nc = (
+                            f"ULTIMA_NC:{nc_ref_asiento.get('id')}:{nc_ref_asiento.get('n_documento')}"
+                            if ultima_nc
+                            else f"HIST_NC:{nc_sel.get('id') if 'nc_sel' in locals() and nc_sel else nc_ref_asiento.get('id')}"
+                        )
+                    else:
+                        af_id = (factura_afectada or {}).get("id", "NONE")
+                        token_actual_nc = f"BORRADOR_NC:{af_id}:{nc_totales.get('total_bs', 0.0)}"
+
+                    sincronizar_estado_asiento_documento(
+                        session_state=st.session_state,
+                        flag_key=key_ver_asiento_nc,
+                        doc_token_key=key_token_asiento_nc,
+                        nuevo_token=token_actual_nc,
+                    )
+
+                    docs_contabilizados_nc = obtener_documentos_contabilizados(conn_fd)
+                    if nc_ref_asiento:
+                        estado_contab_nc = estado_contable_documento(nc_ref_asiento, docs_contabilizados_nc, prefijo_ast="AST-NC-")
+                        st.caption(
+                            f"Nota de Crédito activa: **{nc_ref_asiento.get('n_documento') or 'Borrador'}** — "
+                            f"Estado contable: **{estado_contab_nc}**"
+                        )
+                    else:
+                        st.caption("Estado contable: **⏳ Pendiente** (sin Nota de Crédito emitida seleccionada)")
+
                     tot_ref_nc = (
                         ultima_nc["totales"]
                         if (ultima_nc and ultima_nc.get("totales"))
@@ -30510,13 +30861,6 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                         if not cuentas_nc_cliente_opts:
                             cuentas_nc_cliente_opts = ["Sin cuenta en clientes_comerciales"]
 
-                        monto_nc_total_haber = round(float(tot_ref_nc.get("total_bs") or 0.0), 2)
-                        monto_nc_iva_debe = round(
-                            float(tot_ref_nc.get("iva_16_bs") or 0.0) + float(tot_ref_nc.get("igtf_3_bs") or 0.0),
-                            2,
-                        )
-                        monto_nc_base_debe = round(float(tot_ref_nc.get("base_imponible_16_bs") or 0.0), 2)
-
                         nom_nc_cli = str((nc_ref_asiento or {}).get("cliente_nombre") or nc_cli_nom or "").strip()
                         n_comp_nc_def = f"AST-NC-{nc_ref_asiento['n_documento']}" if nc_ref_asiento else f"AST-NC-{datetime.now().strftime('%Y%m%d%H%M')}"
                         ref_nc_def = str((nc_ref_asiento or {}).get("n_control") or (nc_ref_asiento or {}).get("n_documento") or "")
@@ -30559,60 +30903,147 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                                 key=f"ast_nc_sb_base_{db_actual}",
                             )
 
-                        df_frente_nc = pd.DataFrame([
+                        ns4, ns5 = st.columns(2)
+                        with ns4:
+                            cta_nc_exento = st.selectbox(
+                                "4. Cuenta Monto Exento / Ajuste Exento (DEBE — `plan_cuentas`)",
+                                options=cuentas_plan_nc_opts,
+                                key=f"ast_nc_sb_exento_{db_actual}",
+                            )
+                        with ns5:
+                            cta_nc_reducida_r = st.selectbox(
+                                "5. Cuenta Base Alícuota Reducida R / Ajuste (DEBE — `plan_cuentas`)",
+                                options=cuentas_plan_nc_opts,
+                                key=f"ast_nc_sb_reducida_r_{db_actual}",
+                            )
+
+                        # --- Construcción de líneas considerando Base 16%, Exento y Alícuota R ---
+                        monto_nc_base_debe = round(float(tot_ref_nc.get("base_imponible_16_bs") or 0.0), 2)
+                        monto_nc_exento_debe = round(float(tot_ref_nc.get("exento_bs") or 0.0), 2)
+                        monto_nc_reducida_r_debe = round(
+                            float(
+                                tot_ref_nc.get("base_reducida_bs")
+                                or tot_ref_nc.get("alicuota_r_bs")
+                                or tot_ref_nc.get("reducida_bs")
+                                or 0.0
+                            ),
+                            2,
+                        )
+                        monto_nc_iva_debe = round(
+                            float(tot_ref_nc.get("iva_16_bs") or 0.0) + float(tot_ref_nc.get("igtf_3_bs") or 0.0),
+                            2,
+                        )
+                        monto_nc_total_haber = round(float(tot_ref_nc.get("total_bs") or 0.0), 2)
+
+                        lineas_nc_preview = [
                             {
                                 "cuenta_contable": cta_nc_base,
                                 "concepto": "Base Imponible 16% / Ajuste (Bs.)",
-                                "debe": f"{monto_nc_base_debe:,.2f}",
-                                "haber": "0.00",
+                                "debe": monto_nc_base_debe,
+                                "haber": 0.0,
+                            },
+                            {
+                                "cuenta_contable": cta_nc_exento,
+                                "concepto": "Monto Exento / Ajuste Exento (Bs.)",
+                                "debe": monto_nc_exento_debe,
+                                "haber": 0.0,
+                            },
+                            {
+                                "cuenta_contable": cta_nc_reducida_r,
+                                "concepto": "Base Alícuota Reducida (R) / Ajuste (Bs.)",
+                                "debe": monto_nc_reducida_r_debe,
+                                "haber": 0.0,
                             },
                             {
                                 "cuenta_contable": cta_nc_iva,
                                 "concepto": "IVA 16% + IGTF 3% (Bs.)",
-                                "debe": f"{monto_nc_iva_debe:,.2f}",
-                                "haber": "0.00",
+                                "debe": monto_nc_iva_debe,
+                                "haber": 0.0,
                             },
                             {
                                 "cuenta_contable": cta_nc_cliente,
                                 "concepto": "Total Nota de Crédito (Bs.)",
-                                "debe": "0.00",
-                                "haber": f"{monto_nc_total_haber:,.2f}",
+                                "debe": 0.0,
+                                "haber": monto_nc_total_haber,
                             },
+                        ]
+
+                        cuadre_nc = evaluar_cuadre_asiento(lineas_nc_preview)
+
+                        df_frente_nc = pd.DataFrame([
+                            {
+                                "cuenta_contable": r["cuenta_contable"],
+                                "concepto": r["concepto"],
+                                "debe": _fmt_ve_num(r["debe"], 2),
+                                "haber": _fmt_ve_num(r["haber"], 2),
+                            }
+                            for r in lineas_nc_preview
                         ])
                         st.dataframe(df_frente_nc, use_container_width=True, hide_index=True)
 
-                        if st.button("💾 Guardar Asiento Contable NC", type="primary", use_container_width=True, key=f"btn_guardar_asiento_nc_{db_actual}"):
-                            lineas_nc_asiento = [
-                                {
-                                    "concepto_linea": "Base Imponible 16% / Ajuste (Bs.)",
-                                    "cuenta_contable": cta_nc_base,
-                                    "debe": monto_nc_base_debe,
-                                    "haber": 0.0,
-                                },
-                                {
-                                    "concepto_linea": "IVA 16% + IGTF 3% (Bs.)",
-                                    "cuenta_contable": cta_nc_iva,
-                                    "debe": monto_nc_iva_debe,
-                                    "haber": 0.0,
-                                },
-                                {
-                                    "concepto_linea": "Total Nota de Crédito (Bs.)",
-                                    "cuenta_contable": cta_nc_cliente,
-                                    "debe": 0.0,
-                                    "haber": monto_nc_total_haber,
-                                },
-                            ]
-                            registrar_asiento_factura(
-                                conn=conn_fd,
-                                n_comprobante=n_comp_nc_inp.strip(),
-                                fecha_asiento=fecha_nc_ast_inp,
-                                referencia=ref_nc_inp.strip(),
-                                descripcion_base=desc_nc_ast_inp.strip(),
-                                plan_cuentas_label=plan_nc_ast_inp.strip() or "plan_cuentas",
-                                lineas_asiento=lineas_nc_asiento,
-                                bloqueado=1,
+                        # --- Cuadre contable explícito antes de guardar ---
+                        st.markdown("##### ⚖️ Cuadre Contable del Asiento (Nota de Crédito)")
+                        nc_q1, nc_q2, nc_q3 = st.columns(3)
+                        nc_q1.metric("Total DEBE (Bs.)", _fmt_ve_num(cuadre_nc["total_debe"], 2))
+                        nc_q2.metric("Total HABER (Bs.)", _fmt_ve_num(cuadre_nc["total_haber"], 2))
+                        nc_q3.metric("Diferencia DEBE - HABER (Bs.)", _fmt_ve_num(cuadre_nc["diferencia"], 2))
+
+                        if not cuadre_nc["cuadrado"]:
+                            st.error(
+                                f"❌ Asiento NC descuadrado: Diferencia de **{_fmt_ve_num(cuadre_nc['diferencia'], 2)} Bs.** "
+                                f"(DEBE: {_fmt_ve_num(cuadre_nc['total_debe'], 2)} | HABER: {_fmt_ve_num(cuadre_nc['total_haber'], 2)}). "
+                                "Revisa las bases (16%, Exento, Alícuota R), impuestos o cuentas antes de guardar."
                             )
-                            st.success(f"✅ Asiento contable **{n_comp_nc_inp.strip()}** guardado en `asientos_contables`.")
+                        else:
+                            st.success("✅ Asiento NC cuadrado (`DEBE == HABER`, diferencia `0,00` Bs.). Listo para guardar.")
+
+                        if st.button(
+                            "💾 Guardar Asiento Contable NC",
+                            type="primary",
+                            use_container_width=True,
+                            disabled=not cuadre_nc["cuadrado"],
+                            key=f"btn_guardar_asiento_nc_{db_actual}",
+                        ):
+                            n_comp_limpio = n_comp_nc_inp.strip()
+                            ref_limpia = ref_nc_inp.strip()
+
+                            if not n_comp_limpio:
+                                st.error("❌ Indica el número de comprobante (`n_comprobante`) antes de guardar.")
+                            elif not cuadre_nc["cuadrado"]:
+                                st.error(
+                                    f"❌ No se puede guardar un asiento NC descuadrado (Diferencia: {_fmt_ve_num(cuadre_nc['diferencia'], 2)} Bs.)."
+                                )
+                            else:
+                                ya_existe, detalle_dup = existe_asiento_contable(
+                                    conn=conn_fd,
+                                    n_comprobante=n_comp_limpio,
+                                    referencia=ref_limpia,
+                                )
+                                if ya_existe:
+                                    st.warning(f"⚠️ No se guardó para evitar duplicados: {detalle_dup}")
+                                else:
+                                    lineas_nc_asiento = [
+                                        {
+                                            "concepto_linea": r["concepto"],
+                                            "cuenta_contable": r["cuenta_contable"],
+                                            "debe": r["debe"],
+                                            "haber": r["haber"],
+                                        }
+                                        for r in lineas_nc_preview
+                                        if (r["debe"] > 0 or r["haber"] > 0)
+                                    ]
+                                    registrar_asiento_factura(
+                                        conn=conn_fd,
+                                        n_comprobante=n_comp_limpio,
+                                        fecha_asiento=fecha_nc_ast_inp,
+                                        referencia=ref_limpia,
+                                        descripcion_base=desc_nc_ast_inp.strip(),
+                                        plan_cuentas_label=plan_nc_ast_inp.strip() or "plan_cuentas",
+                                        lineas_asiento=lineas_nc_asiento,
+                                        bloqueado=1,
+                                    )
+                                    st.success(f"✅ Asiento contable **{n_comp_limpio}** guardado en `asientos_contables`.")
+                                    st.rerun()
             
                 # =====================================================================
                 # PESTAÑA 3: CATÁLOGOS (CÓDIGOS, PRODUCTOS Y UNIDADES)
