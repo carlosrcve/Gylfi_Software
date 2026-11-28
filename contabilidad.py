@@ -27612,15 +27612,24 @@ elif "Clientes" in opcion_menu:
             db_actual = st.session_state.get('DB_ACTUAL') or st.session_state.get('db_actual')
 
             if db_actual:
-                columnas_reales = ["rif", "tipo_persona", "razon_social", "direccion_fiscal", "codigo_cuenta", "descripcion_cuenta"]
+                columnas_reales = [
+                    "rif",
+                    "tipo_persona",
+                    "razon_social",
+                    "direccion_fiscal",
+                    "codigo_cuenta",
+                    "descripcion_cuenta",
+                    "telefono",
+                ]
                 df_temp = pd.DataFrame()
+                cuentas_detalle_plan = []
 
                 conn_tmp = conectar_db(db_actual)
                 if conn_tmp:
                     try:
                         conn_tmp.ping(reconnect=True)
                         with conn_tmp.cursor() as cursor_check:
-                            # 1. Autoverificación de columnas
+                            # 1. Autoverificación de columnas en clientes_comerciales
                             cursor_check.execute("SHOW COLUMNS FROM clientes_comerciales LIKE 'codigo_cuenta'")
                             if not cursor_check.fetchone():
                                 cursor_check.execute("ALTER TABLE clientes_comerciales ADD COLUMN codigo_cuenta VARCHAR(50) DEFAULT ''")
@@ -27630,6 +27639,28 @@ elif "Clientes" in opcion_menu:
                             if not cursor_check.fetchone():
                                 cursor_check.execute("ALTER TABLE clientes_comerciales ADD COLUMN descripcion_cuenta VARCHAR(255) DEFAULT ''")
                                 conn_tmp.commit()
+
+                            cursor_check.execute("SHOW COLUMNS FROM clientes_comerciales LIKE 'telefono'")
+                            if not cursor_check.fetchone():
+                                cursor_check.execute("ALTER TABLE clientes_comerciales ADD COLUMN telefono VARCHAR(20) DEFAULT ''")
+                                conn_tmp.commit()
+
+                            # Cargar cuentas de Detalle desde plan_cuentas (si existe)
+                            try:
+                                cursor_check.execute(
+                                    """
+                                    SELECT codigo, nombre
+                                    FROM plan_cuentas
+                                    WHERE LOWER(TRIM(tipo)) = 'detalle'
+                                    ORDER BY codigo ASC
+                                    """
+                                )
+                                cuentas_detalle_plan = [
+                                    {"codigo": str(r[0] or "").strip(), "nombre": str(r[1] or "").strip()}
+                                    for r in cursor_check.fetchall()
+                                ]
+                            except Exception:
+                                cuentas_detalle_plan = []
 
                         # 2. Consulta directa sin caché corrupta
                         df_temp = pd.read_sql("SELECT * FROM clientes_comerciales ORDER BY LOWER(razon_social) ASC", conn_tmp)
@@ -27644,24 +27675,251 @@ elif "Clientes" in opcion_menu:
                     st.error(f"❌ No se pudo establecer conexión con la base de datos: `{db_actual}`")
 
                 if df_temp is None or df_temp.empty:
-                    st.info(f"ℹ️ No hay clientes registrados actualmente en `{db_actual}`.")
                     df_para_mostrar = pd.DataFrame(columns=columnas_reales)
                 else:
                     df_para_mostrar = df_temp.copy()
                     for col in columnas_reales:
                         if col not in df_para_mostrar.columns:
                             df_para_mostrar[col] = ""
-                    # Mantener solo las columnas esperadas en el orden correcto
                     df_para_mostrar = df_para_mostrar[columnas_reales]
 
                 for col in df_para_mostrar.columns:
                     df_para_mostrar[col] = df_para_mostrar[col].astype(str).replace(['None', 'nan', 'NaT', 'NAT'], '')
 
-                # --- ORDENAMIENTO ALFABÉTICO AUTOMÁTICO POR RAZÓN SOCIAL ---
                 if not df_para_mostrar.empty and "razon_social" in df_para_mostrar.columns:
                     df_para_mostrar['orden_aux'] = df_para_mostrar['razon_social'].str.strip().str.lower()
                     df_para_mostrar = df_para_mostrar.sort_values(by='orden_aux', ascending=True).drop(columns=['orden_aux']).reset_index(drop=True)
 
+                # Mapa de opciones de cuentas contables (desde plan_cuentas)
+                mapa_cuentas_cli = {"-- Sin cuenta contable asignada --": ("", "")}
+                for cta in cuentas_detalle_plan:
+                    etq = f"{cta['codigo']} - {cta['nombre']}".strip(" -")
+                    if etq:
+                        mapa_cuentas_cli[etq] = (cta["codigo"], cta["nombre"])
+                opciones_cuentas_cli = list(mapa_cuentas_cli.keys())
+
+                # =================================================================
+                # 1. AGREGAR NUEVO CLIENTE
+                # =================================================================
+                st.markdown("#### 1. Agregar Nuevo Cliente")
+                with st.form(f"form_nuevo_cliente_{db_actual}", clear_on_submit=True):
+                    nc1, nc2, nc3 = st.columns([1.2, 0.8, 2.2])
+                    with nc1:
+                        nuevo_rif = st.text_input("RIF / C.I. (`rif`) *", placeholder="J-405133520")
+                    with nc2:
+                        nuevo_tipo = st.selectbox("Tipo (`tipo_persona`)", options=["PJ", "PN"])
+                    with nc3:
+                        nueva_razon = st.text_input("Razón Social (`razon_social`) *", placeholder="Nombre o Razón Social del cliente")
+
+                    nc4, nc5 = st.columns([1.2, 3.0])
+                    with nc4:
+                        nuevo_tel = st.text_input("Teléfono (`telefono`)", placeholder="+58 412-0000000")
+                    with nc5:
+                        nueva_dir = st.text_input("Dirección Fiscal (`direccion_fiscal`) *", placeholder="Dirección fiscal completa")
+
+                    if cuentas_detalle_plan:
+                        cta_sel_nuevo = st.selectbox(
+                            "Cuenta Contable Asociada (`codigo_cuenta` / `descripcion_cuenta`)",
+                            options=opciones_cuentas_cli,
+                        )
+                        cod_cta_nuevo, desc_cta_nuevo = mapa_cuentas_cli[cta_sel_nuevo]
+                    else:
+                        cc1, cc2 = st.columns(2)
+                        with cc1:
+                            cod_cta_nuevo = st.text_input("Código Cuenta (`codigo_cuenta`)", placeholder="1.1.02.01")
+                        with cc2:
+                            desc_cta_nuevo = st.text_input("Descripción Cuenta (`descripcion_cuenta`)", placeholder="Cuentas por Cobrar Comerciales")
+
+                    if st.form_submit_button("➕ Guardar Nuevo Cliente", type="primary", use_container_width=True):
+                        rif_limpio = nuevo_rif.strip().upper()
+                        razon_limpia = nueva_razon.strip()
+                        dir_limpia = nueva_dir.strip()
+                        tel_limpio = nuevo_tel.strip()
+
+                        if not rif_limpio or not razon_limpia or not dir_limpia:
+                            st.error("❌ Debes completar `RIF`, `Razón Social` y `Dirección Fiscal`.")
+                        else:
+                            conn_ins = conectar_db(db_actual)
+                            if conn_ins:
+                                try:
+                                    conn_ins.ping(reconnect=True)
+                                    with conn_ins.cursor() as cur_i:
+                                        cur_i.execute("SELECT 1 FROM clientes_comerciales WHERE UPPER(TRIM(rif)) = %s", (rif_limpio,))
+                                        if cur_i.fetchone():
+                                            st.error(f"❌ Ya existe un cliente registrado con el RIF **{rif_limpio}**.")
+                                        else:
+                                            cur_i.execute(
+                                                """
+                                                INSERT INTO clientes_comerciales
+                                                    (rif, tipo_persona, razon_social, direccion_fiscal, codigo_cuenta, descripcion_cuenta, telefono)
+                                                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                                                """,
+                                                (
+                                                    rif_limpio,
+                                                    nuevo_tipo,
+                                                    razon_limpia,
+                                                    dir_limpia,
+                                                    cod_cta_nuevo.strip(),
+                                                    desc_cta_nuevo.strip(),
+                                                    tel_limpio,
+                                                ),
+                                            )
+                                            conn_ins.commit()
+                                            st.cache_data.clear()
+                                            st.success(f"✅ Cliente **{rif_limpio} — {razon_limpia}** agregado correctamente.")
+                                            st.rerun()
+                                except Exception as e_ins:
+                                    st.error(f"❌ Error al registrar cliente: {e_ins}")
+                                finally:
+                                    try:
+                                        conn_ins.close()
+                                    except Exception:
+                                        pass
+
+                st.divider()
+
+                # =================================================================
+                # 2. MODIFICAR O ELIMINAR CLIENTE EXISTENTE
+                # =================================================================
+                st.markdown("#### 2. Modificar o Eliminar Cliente")
+                if not df_para_mostrar.empty:
+                    registros_cli = df_para_mostrar.to_dict(orient="records")
+                    mapa_clientes_edit = {
+                        f"{r['rif']} — {r['razon_social']}": r
+                        for r in registros_cli
+                    }
+                    sel_cli_edit_key = st.selectbox(
+                        "Selecciona el cliente a modificar o eliminar:",
+                        options=list(mapa_clientes_edit.keys()),
+                        key=f"sel_cli_mod_del_{db_actual}",
+                    )
+                    cli_act = mapa_clientes_edit[sel_cli_edit_key]
+                    rif_orig = str(cli_act.get("rif") or "").strip()
+
+                    with st.form(f"form_mod_del_cliente_{db_actual}_{rif_orig}"):
+                        ec1, ec2, ec3 = st.columns([1.2, 0.8, 2.2])
+                        with ec1:
+                            edit_rif = st.text_input("RIF / C.I. (`rif`) *", value=rif_orig)
+                        with ec2:
+                            tipo_act = str(cli_act.get("tipo_persona") or "PJ").upper()
+                            edit_tipo = st.selectbox(
+                                "Tipo (`tipo_persona`)",
+                                options=["PJ", "PN"],
+                                index=0 if tipo_act == "PJ" else 1,
+                            )
+                        with ec3:
+                            edit_razon = st.text_input("Razón Social (`razon_social`) *", value=str(cli_act.get("razon_social") or ""))
+
+                        ec4, ec5 = st.columns([1.2, 3.0])
+                        with ec4:
+                            edit_tel = st.text_input("Teléfono (`telefono`)", value=str(cli_act.get("telefono") or ""))
+                        with ec5:
+                            edit_dir = st.text_input("Dirección Fiscal (`direccion_fiscal`) *", value=str(cli_act.get("direccion_fiscal") or ""))
+
+                        cod_act = str(cli_act.get("codigo_cuenta") or "").strip()
+                        desc_act = str(cli_act.get("descripcion_cuenta") or "").strip()
+                        etq_cta_act = f"{cod_act} - {desc_act}".strip(" -")
+
+                        if cuentas_detalle_plan:
+                            if etq_cta_act and etq_cta_act not in mapa_cuentas_cli:
+                                mapa_cuentas_cli[etq_cta_act] = (cod_act, desc_act)
+                            opts_edit_cta = list(mapa_cuentas_cli.keys())
+                            idx_cta = opts_edit_cta.index(etq_cta_act) if etq_cta_act in opts_edit_cta else 0
+                            cta_sel_edit = st.selectbox(
+                                "Cuenta Contable Asociada (`codigo_cuenta` / `descripcion_cuenta`)",
+                                options=opts_edit_cta,
+                                index=idx_cta,
+                            )
+                            edit_cod_cta, edit_desc_cta = mapa_cuentas_cli[cta_sel_edit]
+                        else:
+                            ecc1, ecc2 = st.columns(2)
+                            with ecc1:
+                                edit_cod_cta = st.text_input("Código Cuenta (`codigo_cuenta`)", value=cod_act)
+                            with ecc2:
+                                edit_desc_cta = st.text_input("Descripción Cuenta (`descripcion_cuenta`)", value=desc_act)
+
+                        btn_col1, btn_col2 = st.columns(2)
+                        with btn_col1:
+                            btn_modificar_cli = st.form_submit_button("✏️ Actualizar Cliente", use_container_width=True)
+                        with btn_col2:
+                            btn_eliminar_cli = st.form_submit_button("🗑️ Eliminar Cliente", use_container_width=True)
+
+                        if btn_modificar_cli:
+                            rif_nuevo_limpio = edit_rif.strip().upper()
+                            razon_nueva_limpia = edit_razon.strip()
+                            dir_nueva_limpia = edit_dir.strip()
+                            tel_nuevo_limpio = edit_tel.strip()
+
+                            if not rif_nuevo_limpio or not razon_nueva_limpia or not dir_nueva_limpia:
+                                st.error("❌ `RIF`, `Razón Social` y `Dirección Fiscal` son obligatorios.")
+                            else:
+                                conn_upd = conectar_db(db_actual)
+                                if conn_upd:
+                                    try:
+                                        conn_upd.ping(reconnect=True)
+                                        with conn_upd.cursor() as cur_u:
+                                            cur_u.execute(
+                                                """
+                                                UPDATE clientes_comerciales
+                                                SET rif = %s,
+                                                    tipo_persona = %s,
+                                                    razon_social = %s,
+                                                    direccion_fiscal = %s,
+                                                    codigo_cuenta = %s,
+                                                    descripcion_cuenta = %s,
+                                                    telefono = %s
+                                                WHERE rif = %s
+                                                """,
+                                                (
+                                                    rif_nuevo_limpio,
+                                                    edit_tipo,
+                                                    razon_nueva_limpia,
+                                                    dir_nueva_limpia,
+                                                    edit_cod_cta.strip(),
+                                                    edit_desc_cta.strip(),
+                                                    tel_nuevo_limpio,
+                                                    rif_orig,
+                                                ),
+                                            )
+                                        conn_upd.commit()
+                                        st.cache_data.clear()
+                                        st.success(f"✅ Cliente **{rif_nuevo_limpio} — {razon_nueva_limpia}** actualizado.")
+                                        st.rerun()
+                                    except Exception as e_upd:
+                                        st.error(f"❌ Error al actualizar cliente: {e_upd}")
+                                    finally:
+                                        try:
+                                            conn_upd.close()
+                                        except Exception:
+                                            pass
+
+                        if btn_eliminar_cli:
+                            conn_del = conectar_db(db_actual)
+                            if conn_del:
+                                try:
+                                    conn_del.ping(reconnect=True)
+                                    with conn_del.cursor() as cur_d:
+                                        cur_d.execute("DELETE FROM clientes_comerciales WHERE rif = %s", (rif_orig,))
+                                    conn_del.commit()
+                                    st.cache_data.clear()
+                                    st.success(f"🗑️ Cliente **{rif_orig}** eliminado de `clientes_comerciales`.")
+                                    st.rerun()
+                                except Exception as e_del:
+                                    st.error(f"❌ Error al eliminar cliente: {e_del}")
+                                finally:
+                                    try:
+                                        conn_del.close()
+                                    except Exception:
+                                        pass
+                else:
+                    st.info(f"ℹ️ No hay clientes registrados actualmente en `{db_actual}`.")
+
+                st.divider()
+
+                # =================================================================
+                # 3. LISTADO GENERAL / EDICIÓN RÁPIDA EN TABLA
+                # =================================================================
+                st.markdown("#### 3. Listado General de Clientes")
                 df_editado = st.data_editor(
                     df_para_mostrar, 
                     key="editor_clientes_dinamico", 
@@ -27675,7 +27933,8 @@ elif "Clientes" in opcion_menu:
                         "razon_social": st.column_config.TextColumn("Razón Social", required=True),
                         "direccion_fiscal": st.column_config.TextColumn("Dirección Fiscal", required=True),
                         "codigo_cuenta": st.column_config.TextColumn("Código Cuenta"),
-                        "descripcion_cuenta": st.column_config.TextColumn("Descripción Cuenta")
+                        "descripcion_cuenta": st.column_config.TextColumn("Descripción Cuenta"),
+                        "telefono": st.column_config.TextColumn("Teléfono"),
                     }
                 )
                 
