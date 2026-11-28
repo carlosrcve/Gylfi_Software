@@ -29361,7 +29361,7 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                             st.success("✅ Configuración fiscal actualizada.")
                             st.rerun()
 
-                tab_fac, tab_nc, tab_cat, tab_anular_fac = st.tabs(["🧾 Factura Digital","↩️ Notas de Crédito","📦 Catálogos (Productos y Unidades)","📦 Anulacion"])
+                tab_fac, tab_nc, tab_cat, tab_anular_fac = st.tabs(["🧾 Factura Digital", "↩️ Notas de Crédito", "📦 Catálogos (Productos y Unidades)", "🚫 Anulación"])
 
                 # =====================================================================
                 # PESTAÑA 1: FACTURA DIGITAL
