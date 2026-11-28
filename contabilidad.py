@@ -15718,6 +15718,102 @@ def anular_factura_y_reversar_asiento(
     conn.commit()
     return True, f"Factura {n_doc} marcada como ANULADA" + (f" y asiento reverso {n_comp_rev} registrado." if generar_reverso else ".")
 
+
+from datetime import date, datetime
+
+
+def _parsear_fecha_rango(val):
+    if not val:
+        return None
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    s = str(val).strip()[:10]
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def validar_rango_fiscal_activo(rango: dict | None, umbral_aviso: int = 10) -> dict:
+    """
+    Valida si el rango fiscal permite emitir documentos:
+    - Existe y está ACTIVO
+    - No está vencido (si tiene fecha de vencimiento)
+    - Tiene números de control disponibles y calcula cuántos restan
+    """
+    if not rango or not isinstance(rango, dict):
+        return {
+            "valido": False,
+            "motivo": "No existe un rango fiscal activo configurado en `control_rangos_fiscales` para esta empresa.",
+            "restantes": 0,
+            "alerta_pocos": False,
+        }
+
+    estado = str(rango.get("estado") or "").strip().upper()
+    if estado and estado not in ("ACTIVO", "VIGENTE", "HABILITADO"):
+        return {
+            "valido": False,
+            "motivo": f"El rango fiscal seleccionado tiene estado '{estado}' y no está activo.",
+            "restantes": 0,
+            "alerta_pocos": False,
+        }
+
+    fecha_vence = (
+        _parsear_fecha_rango(rango.get("fecha_vencimiento"))
+        or _parsear_fecha_rango(rango.get("valido_hasta"))
+        or _parsear_fecha_rango(rango.get("fecha_fin"))
+    )
+    if fecha_vence and date.today() > fecha_vence:
+        return {
+            "valido": False,
+            "motivo": f"El rango fiscal venció el {fecha_vence.strftime('%d/%m/%Y')}.",
+            "restantes": 0,
+            "alerta_pocos": False,
+        }
+
+    # Intentar calcular números restantes desde correlativos/números de control
+    hasta_raw = (
+        rango.get("correlativo_hasta")
+        or rango.get("n_control_hasta")
+        or rango.get("hasta")
+        or rango.get("numero_hasta")
+    )
+    actual_raw = (
+        rango.get("correlativo_actual")
+        or rango.get("n_control_actual")
+        or rango.get("actual")
+        or rango.get("numero_actual")
+    )
+
+    restantes = None
+    try:
+        if hasta_raw is not None and actual_raw is not None:
+            # Extraer dígitos si vienen con prefijo o ceros a la izquierda
+            h_digits = "".join(ch for ch in str(hasta_raw) if ch.isdigit())
+            a_digits = "".join(ch for ch in str(actual_raw) if ch.isdigit())
+            if h_digits and a_digits:
+                restantes = int(h_digits) - int(a_digits) + 1
+    except Exception:
+        restantes = None
+
+    if restantes is not None and restantes <= 0:
+        return {
+            "valido": False,
+            "motivo": "El rango fiscal está agotado (no quedan números de control disponibles).",
+            "restantes": 0,
+            "alerta_pocos": False,
+        }
+
+    alerta_pocos = restantes is not None and 0 < restantes <= umbral_aviso
+    return {
+        "valido": True,
+        "motivo": "",
+        "restantes": restantes,
+        "alerta_pocos": alerta_pocos,
+    }
+
 def gestionar_sidebar():
     user_rol = str(st.session_state.get('rol', 'admin')).strip().lower()
     user_id = st.session_state.get('user_id', st.session_state.get('cliente_id', 'N/A'))
@@ -29636,7 +29732,19 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                     t3.metric("IVA 16% + IGTF 3% (Bs.)", f"{(totales['iva_16_bs'] + totales['igtf_3_bs']):,.2f}", delta=f"IVA: {totales['iva_16_bs']:,.2f} | IGTF: {totales['igtf_3_bs']:,.2f}")
                     t4.metric("Total Factura (Bs.)", f"{totales['total_bs']:,.2f}", delta=f"{totales['total_divisa']:,.2f} USD")
 
+                    estado_rango = validar_rango_fiscal_activo(rango_activo, umbral_aviso=10)
+
+                    if not estado_rango["valido"]:
+                        st.error(f"❌ {estado_rango['motivo']}")
+                    elif estado_rango["alerta_pocos"]:
+                        st.warning(
+                            f"⚠️ Atención: solo quedan **{estado_rango['restantes']}** números de control disponibles en el rango fiscal activo."
+                        )
+
+
                     if st.button("🚀 Emitir Factura Digital (Guardar + XML + PDF)", type="primary", use_container_width=True, key="btn_emitir_fd"):
+                        if not estado_rango["valido"]:
+                            st.error(f"❌ No se puede emitir: {estado_rango['motivo']}")
                         if not cliente_rif.strip() or not cliente_nombre.strip():
                             st.error("❌ Debes indicar el RIF/C.I. y el Nombre o Razón Social del cliente.")
                         elif not lineas_validas:
@@ -30144,7 +30252,18 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                             f"({_fmt_ve_num(saldo_disp_actual, 2)} Bs.) por {_fmt_ve_num(exceso_bs, 2)} Bs."
                         )
 
+                    estado_rango = validar_rango_fiscal_activo(rango_activo, umbral_aviso=10)
+
+                    if not estado_rango["valido"]:
+                        st.error(f"❌ {estado_rango['motivo']}")
+                    elif estado_rango["alerta_pocos"]:
+                        st.warning(
+                            f"⚠️ Atención: solo quedan **{estado_rango['restantes']}** números de control disponibles en el rango fiscal activo."
+                        )
+
                     if st.button("↩️ Emitir Nota de Crédito (Guardar + XML + PDF)", type="primary", use_container_width=True, key=f"btn_emitir_nc_{db_actual}"):
+                        if not estado_rango["valido"]:
+                            st.error(f"❌ No se puede emitir: {estado_rango['motivo']}")
                         if not factura_afectada:
                             st.error("❌ Debes seleccionar la factura afectada.")
                         elif not nc_cli_rif.strip() or not nc_cli_nom.strip():
