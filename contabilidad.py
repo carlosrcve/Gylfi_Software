@@ -29969,6 +29969,7 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                             FROM facturas_cabecera
                             WHERE LOWER(TRIM(empresa_db)) = LOWER(%s)
                               AND COALESCE(tipo_documento, 'FACTURA') = 'FACTURA'
+                              AND UPPER(COALESCE(estado, 'EMITIDA')) <> 'ANULADA'
                             ORDER BY id DESC
                             LIMIT 200
                             """,
@@ -29977,10 +29978,46 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                         cols_ref = [d[0] for d in cur_ref.description]
                         facturas_ref = [dict(zip(cols_ref, r)) for r in cur_ref.fetchall()]
 
+                        # Calcular montos ya acreditados por factura (ID y N° documento)
+                        cur_ref.execute(
+                            """
+                            SELECT factura_afectada_id, factura_afectada_numero, COALESCE(total_bs, 0) AS total_nc_bs
+                            FROM facturas_cabecera
+                            WHERE LOWER(TRIM(empresa_db)) = LOWER(%s)
+                              AND tipo_documento = 'NOTA_CREDITO'
+                              AND UPPER(COALESCE(estado, 'EMITIDA')) <> 'ANULADA'
+                            """,
+                            (str(db_actual).strip(),),
+                        )
+                        nc_previas = cur_ref.fetchall()
+
+                    acreditado_por_id = {}
+                    acreditado_por_num = {}
+                    for fac_ref_id, fac_ref_num, monto_nc_prev in nc_previas:
+                        val_nc = float(monto_nc_prev or 0.0)
+                        if fac_ref_id is not None:
+                            acreditado_por_id[int(fac_ref_id)] = round(acreditado_por_id.get(int(fac_ref_id), 0.0) + val_nc, 2)
+                        num_limpio = str(fac_ref_num or "").strip()
+                        if num_limpio:
+                            acreditado_por_num[num_limpio] = round(acreditado_por_num.get(num_limpio, 0.0) + val_nc, 2)
+
+                    for f_item in facturas_ref:
+                        total_f_bs = round(float(f_item.get("total_bs") or 0.0), 2)
+                        f_id_int = int(f_item["id"]) if f_item.get("id") is not None else None
+                        f_num_str = str(f_item.get("n_documento") or "").strip()
+                        ya_cred_bs = acreditado_por_id.get(f_id_int)
+                        if ya_cred_bs is None:
+                            ya_cred_bs = acreditado_por_num.get(f_num_str, 0.0)
+                        ya_cred_bs = round(float(ya_cred_bs or 0.0), 2)
+                        saldo_disp_bs = round(max(total_f_bs - ya_cred_bs, 0.0), 2)
+                        f_item["total_factura_bs"] = total_f_bs
+                        f_item["monto_acreditado_bs"] = ya_cred_bs
+                        f_item["saldo_disponible_bs"] = saldo_disp_bs
+
                     factura_afectada = None
                     if facturas_ref:
                         mapa_ref = {
-                            f"Factura {f['n_documento']} | Control {f['n_control']} | {f['fecha_emision']} — {f['cliente_nombre']} ({_fmt_ve_num(f['total_bs'], 2)} Bs.)": f
+                            f"Factura {f['n_documento']} | Control {f['n_control']} | {f['fecha_emision']} — {f['cliente_nombre']} (Saldo Disp: {_fmt_ve_num(f['saldo_disponible_bs'], 2)} / {_fmt_ve_num(f['total_factura_bs'], 2)} Bs.)": f
                             for f in facturas_ref
                         }
                         col_r1, col_r2 = st.columns([3, 1])
@@ -30017,6 +30054,11 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                                 if items_orig:
                                     st.session_state[f"nc_items_df_{db_actual}"] = pd.DataFrame(items_orig)
                                 st.rerun()
+
+                        s_col1, s_col2, s_col3 = st.columns(3)
+                        s_col1.metric("Monto Factura (Bs.)", _fmt_ve_num(factura_afectada["total_factura_bs"], 2))
+                        s_col2.metric("Ya Acreditado (Bs.)", _fmt_ve_num(factura_afectada["monto_acreditado_bs"], 2))
+                        s_col3.metric("Saldo Disponible (Bs.)", _fmt_ve_num(factura_afectada["saldo_disponible_bs"], 2))
                     else:
                         st.warning("⚠️ No hay facturas emitidas para asociar a una Nota de Crédito.")
 
@@ -30092,6 +30134,16 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                     m2.metric("IVA 16% (Bs.)", f"{_fmt_ve_num(nc_totales['iva_16_bs'], 2)}")
                     m3.metric("Total Nota de Crédito (Bs.)", f"{_fmt_ve_num(nc_totales['total_bs'], 2)}", delta=f"{_fmt_ve_num(nc_totales['total_divisa'], 2)} USD")
 
+                    saldo_disp_actual = round(float((factura_afectada or {}).get("saldo_disponible_bs") or 0.0), 2)
+                    monto_nc_actual = round(float(nc_totales.get("total_bs") or 0.0), 2)
+                    if factura_afectada and monto_nc_actual > saldo_disp_actual + 0.01:
+                        exceso_bs = round(monto_nc_actual - saldo_disp_actual, 2)
+                        st.error(
+                            f"❌ El total de la Nota de Crédito ({_fmt_ve_num(monto_nc_actual, 2)} Bs.) "
+                            f"supera el saldo disponible de la Factura {factura_afectada['n_documento']} "
+                            f"({_fmt_ve_num(saldo_disp_actual, 2)} Bs.) por {_fmt_ve_num(exceso_bs, 2)} Bs."
+                        )
+
                     if st.button("↩️ Emitir Nota de Crédito (Guardar + XML + PDF)", type="primary", use_container_width=True, key=f"btn_emitir_nc_{db_actual}"):
                         if not factura_afectada:
                             st.error("❌ Debes seleccionar la factura afectada.")
@@ -30101,6 +30153,12 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                             st.error("❌ Indica el motivo del ajuste para la Nota de Crédito.")
                         elif not nc_lineas:
                             st.error("❌ Agrega al menos un ítem válido.")
+                        elif monto_nc_actual > saldo_disp_actual + 0.01:
+                            exceso_bs = round(monto_nc_actual - saldo_disp_actual, 2)
+                            st.error(
+                                f"❌ No se puede emitir: el monto de la NC ({_fmt_ve_num(monto_nc_actual, 2)} Bs.) "
+                                f"excede el saldo disponible ({_fmt_ve_num(saldo_disp_actual, 2)} Bs.) en {_fmt_ve_num(exceso_bs, 2)} Bs."
+                            )
                         else:
                             nc_payload = {
                                 "tipo_documento": "NOTA_CREDITO",
