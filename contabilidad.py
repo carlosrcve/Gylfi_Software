@@ -29712,53 +29712,53 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                     ####----------------------------########
                     st.divider()
                     st.markdown("##### 🚫 Anular Factura Seleccionada")
-                        estado_fac_sel = str(fac_sel.get("estado") or "EMITIDA").strip().upper()
-                        if estado_fac_sel == "ANULADA":
-                            st.warning(f"⚠️ La factura **{fac_sel['n_documento']}** ya está **ANULADA**.")
-                        else:
-                            an_col1, an_col2 = st.columns([2, 1])
-                            with an_col1:
-                                motivo_anular_inp = st.text_input(
-                                    "Motivo de anulación",
-                                    placeholder="Ej. Error de emisión / Datos incorrectos",
-                                    key=f"fd_motivo_anular_{db_actual}_{fac_sel['id']}",
-                                )
-                            with an_col2:
-                                st.write("")
-                                st.write("")
-                                reversar_ast_chk = st.checkbox(
-                                    "Generar asiento reverso",
-                                    value=True,
-                                    key=f"fd_chk_reverso_{db_actual}_{fac_sel['id']}",
-                                )
-
-                            confirmar_anular_chk = st.checkbox(
-                                f"Confirmo anular la factura {fac_sel['n_documento']} (estado = 'ANULADA')",
-                                key=f"fd_conf_anular_{db_actual}_{fac_sel['id']}",
+                    estado_fac_sel = str(fac_sel.get("estado") or "EMITIDA").strip().upper()
+                    if estado_fac_sel == "ANULADA":
+                        st.warning(f"⚠️ La factura **{fac_sel['n_documento']}** ya está **ANULADA**.")
+                    else:
+                        an_col1, an_col2 = st.columns([2, 1])
+                        with an_col1:
+                            motivo_anular_inp = st.text_input(
+                                "Motivo de anulación",
+                                placeholder="Ej. Error de emisión / Datos incorrectos",
+                                key=f"fd_motivo_anular_{db_actual}_{fac_sel['id']}",
+                            )
+                        with an_col2:
+                            st.write("")
+                            st.write("")
+                            reversar_ast_chk = st.checkbox(
+                                "Generar asiento reverso",
+                                value=True,
+                                key=f"fd_chk_reverso_{db_actual}_{fac_sel['id']}",
                             )
 
-                            if st.button(
-                                f"🚫 Anular Factura ({fac_sel['n_documento']})",
-                                type="secondary",
-                                use_container_width=True,
-                                key=f"btn_anular_fac_{db_actual}_{fac_sel['id']}",
-                            ):
-                                if not confirmar_anular_chk:
-                                    st.error("❌ Marca la casilla de confirmación antes de anular la factura.")
-                                elif not motivo_anular_inp.strip():
-                                    st.error("❌ Indica el motivo de la anulación.")
+                        confirmar_anular_chk = st.checkbox(
+                            f"Confirmo anular la factura {fac_sel['n_documento']} (estado = 'ANULADA')",
+                            key=f"fd_conf_anular_{db_actual}_{fac_sel['id']}",
+                        )
+
+                        if st.button(
+                            f"🚫 Anular Factura ({fac_sel['n_documento']})",
+                            type="secondary",
+                            use_container_width=True,
+                            key=f"btn_anular_fac_{db_actual}_{fac_sel['id']}",
+                        ):
+                            if not confirmar_anular_chk:
+                                st.error("❌ Marca la casilla de confirmación antes de anular la factura.")
+                            elif not motivo_anular_inp.strip():
+                                st.error("❌ Indica el motivo de la anulación.")
+                            else:
+                                ok_an, msg_an = anular_factura_y_reversar_asiento(
+                                    conn=conn_fd,
+                                    factura=fac_sel,
+                                    motivo_anulacion=motivo_anular_inp.strip(),
+                                    generar_reverso=reversar_ast_chk,
+                                )
+                                if ok_an:
+                                    st.success(f"✅ {msg_an}")
+                                    st.rerun()
                                 else:
-                                    ok_an, msg_an = anular_factura_y_reversar_asiento(
-                                        conn=conn_fd,
-                                        factura=fac_sel,
-                                        motivo_anulacion=motivo_anular_inp.strip(),
-                                        generar_reverso=reversar_ast_chk,
-                                    )
-                                    if ok_an:
-                                        st.success(f"✅ {msg_an}")
-                                        st.rerun()
-                                    else:
-                                        st.warning(f"⚠️ {msg_an}")
+                                    st.warning(f"⚠️ {msg_an}")
 
 
 
