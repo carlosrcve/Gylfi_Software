@@ -15605,6 +15605,118 @@ def obtener_cuentas_clientes_comerciales(conn) -> list[str]:
     except Exception:
         return []
 
+def anular_factura_y_reversar_asiento(
+    conn,
+    factura: dict,
+    motivo_anulacion: str = "Anulación de factura",
+    generar_reverso: bool = True,
+) -> tuple[bool, str]:
+    """
+    Marca una factura como ANULADA en facturas_cabecera y, si se solicita,
+    registra su asiento reverso en asientos_contables invirtiendo DEBE y HABER.
+    """
+    fac_id = factura.get("id")
+    n_doc = str(factura.get("n_documento") or "").strip()
+    estado_act = str(factura.get("estado") or "").strip().upper()
+
+    if not fac_id:
+        return False, "No se encontró el ID de la factura a anular."
+    if estado_act == "ANULADA":
+        return False, f"La factura {n_doc} ya se encuentra ANULADA."
+
+    with conn.cursor() as cur:
+        # 1. Actualizar estado de la factura a ANULADA
+        cur.execute(
+            """
+            UPDATE facturas_cabecera
+            SET estado = 'ANULADA'
+            WHERE id = %s
+            """,
+            (fac_id,),
+        )
+
+        # 2. Asiento reverso en asientos_contables
+        if generar_reverso and n_doc:
+            n_comp_rev = f"REV-{n_doc}"
+            cur.execute(
+                "SELECT 1 FROM asientos_contables WHERE n_comprobante = %s LIMIT 1",
+                (n_comp_rev,),
+            )
+            if not cur.fetchone():
+                cur.execute(
+                    """
+                    SELECT descripcion, fecha, plan_cuentas, cuenta_contable, referencia, debe, haber
+                    FROM asientos_contables
+                    WHERE n_comprobante = %s OR referencia = %s
+                    """,
+                    (f"AST-{n_doc}", str(factura.get("n_control") or n_doc)),
+                )
+                filas_orig = cur.fetchall()
+
+                fecha_rev = factura.get("fecha_emision") or date.today()
+                ref_rev = str(factura.get("n_control") or n_doc)
+                cli_nom = str(factura.get("cliente_nombre") or "").strip()
+
+                if filas_orig:
+                    for desc_o, _, plan_o, cta_o, ref_o, debe_o, haber_o in filas_orig:
+                        # Invertir DEBE y HABER del asiento original
+                        debe_rev = round(float(haber_o or 0.0), 2)
+                        haber_rev = round(float(debe_o or 0.0), 2)
+                        cur.execute(
+                            """
+                            INSERT INTO asientos_contables (
+                                n_comprobante, descripcion, fecha, plan_cuentas,
+                                cuenta_contable, referencia, debe, haber, bloqueado
+                            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            """,
+                            (
+                                n_comp_rev,
+                                f"REVERSO ANULACIÓN ({motivo_anulacion}) - {desc_o}",
+                                fecha_rev,
+                                plan_o or "plan_cuentas",
+                                cta_o or "",
+                                ref_o or ref_rev,
+                                debe_rev,
+                                haber_rev,
+                                1,
+                            ),
+                        )
+                else:
+                    # Respaldo si la factura no tenía asiento previo guardado:
+                    # Reverso de factura: HABER al total / DEBE a impuestos y base imponible
+                    total_f = round(float(factura.get("total_bs") or 0.0), 2)
+                    iva_f = round(float(factura.get("iva_16_bs") or 0.0) + float(factura.get("igtf_3_bs") or 0.0), 2)
+                    base_f = round(max(total_f - iva_f, 0.0), 2)
+
+                    movs_respaldo = [
+                        ("Cuenta Cliente (Reverso Total)", "plan_cuentas", 0.0, total_f),
+                        ("Cuenta IVA/IGTF (Reverso Impuesto)", "plan_cuentas", iva_f, 0.0),
+                        ("Cuenta Ingreso (Reverso Base Imponible)", "plan_cuentas", base_f, 0.0),
+                    ]
+                    for concepto_r, plan_r, d_r, h_r in movs_respaldo:
+                        if d_r > 0 or h_r > 0:
+                            cur.execute(
+                                """
+                                INSERT INTO asientos_contables (
+                                    n_comprobante, descripcion, fecha, plan_cuentas,
+                                    cuenta_contable, referencia, debe, haber, bloqueado
+                                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                """,
+                                (
+                                    n_comp_rev,
+                                    f"REVERSO ANULACIÓN Factura {n_doc} - {cli_nom} ({concepto_r})",
+                                    fecha_rev,
+                                    plan_r,
+                                    concepto_r,
+                                    ref_rev,
+                                    d_r,
+                                    h_r,
+                                    1,
+                                ),
+                            )
+
+    conn.commit()
+    return True, f"Factura {n_doc} marcada como ANULADA" + (f" y asiento reverso {n_comp_rev} registrado." if generar_reverso else ".")
 
 def gestionar_sidebar():
     user_rol = str(st.session_state.get('rol', 'admin')).strip().lower()
@@ -29593,6 +29705,62 @@ if opcion_menu in ("🧾 Facturación Digital", "Facturacion Digital"):
                                 use_container_width=True,
                                 key="btn_dl_xml_fd",
                             )
+
+                    
+                    ####----------------------------########
+                    #### Anular facturas
+                    ####----------------------------########
+                    st.divider()
+                    st.markdown("##### 🚫 Anular Factura Seleccionada")
+                        estado_fac_sel = str(fac_sel.get("estado") or "EMITIDA").strip().upper()
+                        if estado_fac_sel == "ANULADA":
+                            st.warning(f"⚠️ La factura **{fac_sel['n_documento']}** ya está **ANULADA**.")
+                        else:
+                            an_col1, an_col2 = st.columns([2, 1])
+                            with an_col1:
+                                motivo_anular_inp = st.text_input(
+                                    "Motivo de anulación",
+                                    placeholder="Ej. Error de emisión / Datos incorrectos",
+                                    key=f"fd_motivo_anular_{db_actual}_{fac_sel['id']}",
+                                )
+                            with an_col2:
+                                st.write("")
+                                st.write("")
+                                reversar_ast_chk = st.checkbox(
+                                    "Generar asiento reverso",
+                                    value=True,
+                                    key=f"fd_chk_reverso_{db_actual}_{fac_sel['id']}",
+                                )
+
+                            confirmar_anular_chk = st.checkbox(
+                                f"Confirmo anular la factura {fac_sel['n_documento']} (estado = 'ANULADA')",
+                                key=f"fd_conf_anular_{db_actual}_{fac_sel['id']}",
+                            )
+
+                            if st.button(
+                                f"🚫 Anular Factura ({fac_sel['n_documento']})",
+                                type="secondary",
+                                use_container_width=True,
+                                key=f"btn_anular_fac_{db_actual}_{fac_sel['id']}",
+                            ):
+                                if not confirmar_anular_chk:
+                                    st.error("❌ Marca la casilla de confirmación antes de anular la factura.")
+                                elif not motivo_anular_inp.strip():
+                                    st.error("❌ Indica el motivo de la anulación.")
+                                else:
+                                    ok_an, msg_an = anular_factura_y_reversar_asiento(
+                                        conn=conn_fd,
+                                        factura=fac_sel,
+                                        motivo_anulacion=motivo_anular_inp.strip(),
+                                        generar_reverso=reversar_ast_chk,
+                                    )
+                                    if ok_an:
+                                        st.success(f"✅ {msg_an}")
+                                        st.rerun()
+                                    else:
+                                        st.warning(f"⚠️ {msg_an}")
+
+
 
                     st.divider()
                     st.markdown("#### 4. Facturas Emitidas")
