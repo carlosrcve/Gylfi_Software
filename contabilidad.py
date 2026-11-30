@@ -26493,9 +26493,12 @@ elif opcion_menu == "📚 Libros Fiscales":
                     conn = conectar_db(db_segura_islr)
                     if conn:
                         try:
-                            with conn.cursor() as cursor:
-                                if db_segura_islr:
-                                    cursor.execute(f"USE {db_segura_islr}")
+                            if db_segura_islr:
+                                cur_use = conn.cursor()
+                                try:
+                                    cur_use.execute(f"USE `{db_segura_islr}`")
+                                finally:
+                                    cur_use.close()
 
                             st.session_state[k_islr_prov] = ejecutar_consulta(
                                 "SELECT rif, razon_social, direccion_fiscal FROM proveedores", conn
@@ -26524,7 +26527,7 @@ elif opcion_menu == "📚 Libros Fiscales":
                                     FROM proveedores
                                 ) p ON TRIM(REPLACE(REPLACE(lc.rif, '-', ''), ' ', '')) COLLATE utf8mb4_unicode_ci = p.rif_limpio COLLATE utf8mb4_unicode_ci
                                 WHERE (lc.retencion_islr_realizada = 0 OR lc.retencion_islr_realizada IS NULL OR lc.retencion_islr_realizada = FALSE)
-                                AND lc.fecha_operacion BETWEEN %s AND %s
+                                AND DATE(lc.fecha_operacion) BETWEEN %s AND %s
                                 ORDER BY lc.fecha_operacion ASC
                             """
 
@@ -26538,7 +26541,10 @@ elif opcion_menu == "📚 Libros Fiscales":
                             if not st.session_state[k_islr_df].empty:
                                 st.success(f"✅ ¡Se encontraron {len(st.session_state[k_islr_df])} facturas en el rango!")
                             else:
-                                st.warning("⚠️ No se encontraron registros de facturas en el libro de compras para el rango de fechas seleccionado.")
+                                st.warning(
+                                    f"⚠️ No se encontraron registros de facturas pendientes de retención ISLR entre "
+                                    f"**{f_xml_desde_n}** y **{f_xml_hasta_n}** en `{db_segura_islr}`."
+                                )
 
                         except Exception as e:
                             st.error(f"❌ Error al consultar la base de datos: {e}")
@@ -26728,7 +26734,6 @@ elif opcion_menu == "📚 Libros Fiscales":
                     st.session_state[k_islr_pdf_listo] = False
                     st.session_state[k_islr_datos_pdf] = None
                     st.rerun()
-
             with tab3:
                 # --- SECCIÓN: EDITOR DE HISTORIAL ---
                 st.divider()
