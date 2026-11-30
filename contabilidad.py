@@ -26453,20 +26453,21 @@ elif opcion_menu == "📚 Libros Fiscales":
             from datetime import date as d_tipo
 
             db_segura_islr = db_actual or st.session_state.get("DB_ACTUAL")
-            anio_fiscal = int(st.session_state.get("ejercicio_fiscal") or d_tipo.today().year)
-            mes_defecto = 10
+            hoy_islr = d_tipo.today()
+            anio_fiscal = int(st.session_state.get("ejercicio_fiscal") or hoy_islr.year)
+            mes_defecto = hoy_islr.month
             ultimo_dia_mes = calendar.monthrange(anio_fiscal, mes_defecto)[1]
 
             col_fecha1, col_fecha2 = st.columns(2)
             f_xml_desde_n = col_fecha1.date_input(
                 "Desde",
                 value=d_tipo(anio_fiscal, mes_defecto, 1),
-                key="islr_nueva_desde",
+                key=f"islr_nueva_desde_{db_segura_islr}",
             )
             f_xml_hasta_n = col_fecha2.date_input(
                 "Hasta",
                 value=d_tipo(anio_fiscal, mes_defecto, ultimo_dia_mes),
-                key="islr_nueva_hasta",
+                key=f"islr_nueva_hasta_{db_segura_islr}",
             )
 
             # Claves de sesión exclusivas de ISLR para no interferir con IVA
