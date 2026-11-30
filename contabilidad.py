@@ -5364,24 +5364,24 @@ def comprobar_existencia_comprobante(n_comprobante):
 def obtener_facturas_pendientes(conn, f_desde, f_hasta):
     try:
         query = """
-            SELECT id, fecha_operacion, tipo_documento, n_factura, n_control, 
-                   proveedor, rif, total_compras, base_imponible, iva_monto, 
+            SELECT id, fecha_operacion, tipo_documento, n_factura, n_control,
+                   proveedor, rif, total_compras, base_imponible, iva_monto,
                    importe_exento, retencion_iva_realizada
-            FROM libro_compras 
+            FROM libro_compras
             WHERE (retencion_iva_realizada = 0 OR retencion_iva_realizada IS NULL OR retencion_iva_realizada = FALSE)
-            AND fecha_operacion BETWEEN %s AND %s
+            AND DATE(fecha_operacion) BETWEEN %s AND %s
             ORDER BY fecha_operacion ASC
         """
         df = ejecutar_consulta(query, conn, params=(f_desde, f_hasta))
-        
-        if df.empty:
+
+        if df is None or df.empty:
             st.info(f"ℹ️ No hay facturas pendientes de retención de IVA entre {f_desde} y {f_hasta}.")
-            
+            return pd.DataFrame()
+
         return df
     except Exception as e:
         st.error(f"Error al cargar facturas pendientes de IVA: {e}")
         return pd.DataFrame()
-
 def cargar_datos_reimpresion(f_desde, f_hasta):
     db_actual = st.session_state.get('DB_ACTUAL')
     conn = conectar_db(db_actual)
