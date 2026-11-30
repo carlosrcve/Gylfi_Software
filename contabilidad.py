@@ -26745,43 +26745,58 @@ elif opcion_menu == "📚 Libros Fiscales":
                     st.session_state[k_islr_pdf_listo] = False
                     st.session_state[k_islr_datos_pdf] = None
                     st.rerun()
+
             with tab3:
                 # --- SECCIÓN: EDITOR DE HISTORIAL ---
                 st.divider()
-                st.markdown("### 🔎 Editor y Filtros de Historial")
+                st.markdown("### 🔎 Editor y Filtros de Historial de Retención de ISLR")
+
+                import calendar
+                import time
+                from datetime import date as d_tipo
+
+                db_actual_h = db_actual or st.session_state.get("DB_ACTUAL")
+                anio_fiscal = int(st.session_state.get("ejercicio_fiscal") or d_tipo.today().year)
+                mes_hist = 8
+                ultimo_dia_hist = calendar.monthrange(anio_fiscal, mes_hist)[1]
 
                 with st.expander("📅 Filtros de Consulta para Editar", expanded=True):
                     col_f1, col_f2 = st.columns(2)
-                    
-                    import calendar
-                    from datetime import date as d_tipo
-
-                    anio_fiscal = int(st.session_state.get("ejercicio_fiscal") or d_tipo.today().year)
-                    mes_hist = 8
-                    ultimo_dia_hist = calendar.monthrange(anio_fiscal, mes_hist)[1]
-
-                    col_f1, col_f2 = st.columns(2)
-                    f_inicio_h = col_f1.date_input("Desde", d_tipo(anio_fiscal, mes_hist, 1), key="h_desde_editor")
-                    f_fin_h = col_f2.date_input("Hasta", d_tipo(anio_fiscal, mes_hist, ultimo_dia_hist), key="h_hasta_editor")
-                    st.write("") 
-                    btn_cargar = st.button("📂 Cargar Historial para Editar", use_container_width=True, type="primary", key="btn_cargar_historial_islr")
+                    f_inicio_h = col_f1.date_input(
+                        "Desde",
+                        d_tipo(anio_fiscal, mes_hist, 1),
+                        key=f"h_desde_editor_{db_actual_h}",
+                    )
+                    f_fin_h = col_f2.date_input(
+                        "Hasta",
+                        d_tipo(anio_fiscal, mes_hist, ultimo_dia_hist),
+                        key=f"h_hasta_editor_{db_actual_h}",
+                    )
+                    st.write("")
+                    btn_cargar = st.button(
+                        "📂 Cargar Historial para Editar",
+                        use_container_width=True,
+                        type="primary",
+                        key=f"btn_cargar_historial_islr_{db_actual_h}",
+                    )
 
                 # --- FUNCIÓN CON CACHÉ PARA CARGAR EL HISTORIAL DE RETENCIONES ---
                 @st.cache_data(ttl=30, show_spinner=False)
                 def cargar_historial_islr_cached(empresa, f_inicio, f_fin):
                     df_res = pd.DataFrame()
-                    conn = conectar_db()
+                    conn = conectar_db(empresa)
                     if conn and empresa:
                         try:
-                            conn.ping(reconnect=True)
-                            cursor = conn.cursor()
-                            cursor.execute(f"USE {empresa}")
+                            if hasattr(conn, "ping"):
+                                conn.ping(reconnect=True)
+                            with conn.cursor() as cursor:
+                                cursor.execute(f"USE `{empresa}`")
                             query = """
-                                SELECT id, rif_retenido, numero_factura, numero_control, fecha_operacion, 
-                                       codigo_concepto, monto_operacion, porcentaje_retencion, 
-                                       monto_retenido, periodo_retenido, n_comprob_islr 
-                                FROM retenciones_islr 
-                                WHERE fecha_operacion BETWEEN %s AND %s 
+                                SELECT id, rif_retenido, numero_factura, numero_control, fecha_operacion,
+                                       codigo_concepto, monto_operacion, porcentaje_retencion,
+                                       monto_retenido, periodo_retenido, n_comprob_islr
+                                FROM retenciones_islr
+                                WHERE DATE(fecha_operacion) BETWEEN %s AND %s
                                 ORDER BY fecha_operacion DESC
                             """
                             df_res = ejecutar_consulta(query, conn, params=(f_inicio, f_fin))
@@ -26794,29 +26809,134 @@ elif opcion_menu == "📚 Libros Fiscales":
                                 pass
                     return df_res if df_res is not None else pd.DataFrame()
 
+                k_df_editor = f"df_retenciones_editor_{db_actual_h}"
+                k_editor_widget = f"editor_tabla_retenciones_{db_actual_h}"
+
                 # --- 1. Lógica de carga ---
                 if btn_cargar:
-                    db_actual = st.session_state.get('DB_ACTUAL')
-                    if db_actual:
+                    if db_actual_h:
                         try:
-                            df_cargado = cargar_historial_islr_cached(db_actual, f_inicio_h.strftime('%Y-%m-%d'), f_fin_h.strftime('%Y-%m-%d'))
-                            st.session_state.df_retenciones_editor = df_cargado
-                            if not df_cargado.empty:
-                                st.success(f"✅ Registros cargados: {len(df_cargado)}")
+                            if f_inicio_h > f_fin_h:
+                                st.warning("⚠️ La fecha 'Desde' no puede ser mayor que 'Hasta'.")
                             else:
-                                st.warning("⚠️ No se encontraron retenciones en el rango seleccionado.")
+                                df_cargado = cargar_historial_islr_cached(
+                                    db_actual_h,
+                                    f_inicio_h.strftime("%Y-%m-%d"),
+                                    f_fin_h.strftime("%Y-%m-%d"),
+                                )
+                                st.session_state[k_df_editor] = (
+                                    df_cargado.reset_index(drop=True) if df_cargado is not None else pd.DataFrame()
+                                )
+                                if not st.session_state[k_df_editor].empty:
+                                    st.success(f"✅ Registros cargados: {len(st.session_state[k_df_editor])}")
+                                else:
+                                    st.warning("⚠️ No se encontraron retenciones en el rango seleccionado.")
                         except Exception as e:
                             st.error(f"Error en la base de datos: {e}")
                     else:
                         st.warning("⚠️ No se ha seleccionado una base de datos activa.")
 
-                # --- 2. Visualización y Edición ---
-                if "df_retenciones_editor" in st.session_state and not st.session_state.df_retenciones_editor.empty:
+                # --- 2. Eliminación masiva por rango de fechas ---
+                st.divider()
+                st.markdown("### 🗑️ Eliminar Comprobantes ISLR por Rango de Fechas")
+
+                col_d1, col_d2 = st.columns(2)
+                f_elim_desde = col_d1.date_input(
+                    "Eliminar Desde",
+                    value=f_inicio_h,
+                    key=f"h_elim_desde_{db_actual_h}",
+                )
+                f_elim_hasta = col_d2.date_input(
+                    "Eliminar Hasta",
+                    value=f_fin_h,
+                    key=f"h_elim_hasta_{db_actual_h}",
+                )
+
+                liberar_en_compras = st.checkbox(
+                    "Marcar facturas en libro_compras como pendientes de ISLR (retencion_islr_realizada = 0)",
+                    value=False,
+                    key=f"h_liberar_compras_islr_{db_actual_h}",
+                )
+                confirmar_elim_rango = st.checkbox(
+                    f"Confirmo que deseo eliminar permanentemente los comprobantes ISLR entre {f_elim_desde} y {f_elim_hasta}",
+                    value=False,
+                    key=f"h_confirmar_elim_rango_{db_actual_h}",
+                )
+
+                if st.button(
+                    "🗑️ Eliminar Comprobantes del Rango",
+                    type="secondary",
+                    use_container_width=True,
+                    key=f"btn_eliminar_rango_islr_{db_actual_h}",
+                ):
+                    if not db_actual_h:
+                        st.warning("⚠️ No se ha seleccionado una base de datos activa.")
+                    elif f_elim_desde > f_elim_hasta:
+                        st.warning("⚠️ La fecha 'Eliminar Desde' no puede ser mayor que 'Eliminar Hasta'.")
+                    elif not confirmar_elim_rango:
+                        st.warning("⚠️ Marca la casilla de confirmación antes de eliminar los comprobantes.")
+                    else:
+                        conn_del = conectar_db(db_actual_h)
+                        if conn_del:
+                            cursor_del = None
+                            try:
+                                if hasattr(conn_del, "ping"):
+                                    conn_del.ping(reconnect=True)
+                                cursor_del = conn_del.cursor()
+                                cursor_del.execute(f"USE `{db_actual_h}`")
+
+                                if liberar_en_compras:
+                                    cursor_del.execute(
+                                        """
+                                        UPDATE libro_compras lc
+                                        INNER JOIN retenciones_islr r
+                                            ON TRIM(REPLACE(REPLACE(lc.n_factura, '-', ''), ' ', '')) = TRIM(REPLACE(REPLACE(r.numero_factura, '-', ''), ' ', ''))
+                                           AND DATE(lc.fecha_operacion) = DATE(r.fecha_operacion)
+                                        SET lc.retencion_islr_realizada = 0
+                                        WHERE DATE(r.fecha_operacion) BETWEEN %s AND %s
+                                        """,
+                                        (f_elim_desde, f_elim_hasta),
+                                    )
+
+                                cursor_del.execute(
+                                    "DELETE FROM retenciones_islr WHERE DATE(fecha_operacion) BETWEEN %s AND %s",
+                                    (f_elim_desde, f_elim_hasta),
+                                )
+                                eliminados_rango = cursor_del.rowcount or 0
+                                conn_del.commit()
+
+                                st.cache_data.clear()
+                                if k_df_editor in st.session_state:
+                                    del st.session_state[k_df_editor]
+
+                                msg_del = f"✅ Se eliminaron {eliminados_rango} comprobantes de retención ISLR ({f_elim_desde} a {f_elim_hasta})."
+                                st.success(msg_del)
+                                st.toast(msg_del, icon="🗑️")
+                                time.sleep(1.0)
+                                st.rerun()
+
+                            except Exception as e:
+                                if conn_del:
+                                    conn_del.rollback()
+                                st.error(f"❌ Error al eliminar comprobantes por rango: {e}")
+                            finally:
+                                if cursor_del:
+                                    try:
+                                        cursor_del.close()
+                                    except Exception:
+                                        pass
+                                try:
+                                    conn_del.close()
+                                except Exception:
+                                    pass
+
+                # --- 3. Visualización y Edición ---
+                if k_df_editor in st.session_state and not st.session_state[k_df_editor].empty:
                     st.info("📝 Puedes editar los montos o eliminar filas.")
-                    
+
                     edit_ret_df = st.data_editor(
-                        st.session_state.df_retenciones_editor,
-                        key="editor_tabla_retenciones",
+                        st.session_state[k_df_editor],
+                        key=k_editor_widget,
                         hide_index=True,
                         use_container_width=True,
                         column_config={
@@ -26825,79 +26945,89 @@ elif opcion_menu == "📚 Libros Fiscales":
                             "numero_factura": "N° Factura",
                             "monto_operacion": st.column_config.NumberColumn("Base", format="Bs %.2f"),
                             "monto_retenido": st.column_config.NumberColumn("Monto Retenido", format="Bs %.2f"),
-                        }
+                        },
                     )
 
-                    # --- 3. Sincronización ---
-                    if st.button("💾 Sincronizar Historial con DB", type="primary", use_container_width=True, key="btn_sincronizar_historial_islr"):
-                        estado = st.session_state.get("editor_tabla_retenciones", None)
-                        db_actual = st.session_state.get('DB_ACTUAL')
-                        conn = conectar_db()
-                        
-                        if conn and db_actual:
+                    # --- 4. Sincronización ---
+                    if st.button(
+                        "💾 Sincronizar Historial con DB",
+                        type="primary",
+                        use_container_width=True,
+                        key=f"btn_sincronizar_historial_islr_{db_actual_h}",
+                    ):
+                        estado = st.session_state.get(k_editor_widget, None)
+                        conn = conectar_db(db_actual_h)
+
+                        if conn and db_actual_h:
+                            cursor = None
                             try:
-                                conn.ping(reconnect=True)
+                                if hasattr(conn, "ping"):
+                                    conn.ping(reconnect=True)
                                 cursor = conn.cursor()
-                                cursor.execute(f"USE {db_actual}")
-                                
+                                cursor.execute(f"USE `{db_actual_h}`")
+
                                 total_eliminados = 0
                                 total_editados = 0
-                                
+
                                 # PROCESAR ELIMINACIONES
                                 if estado and "deleted_rows" in estado:
                                     for row_idx in estado["deleted_rows"]:
-                                        id_real = int(st.session_state.df_retenciones_editor.iloc[row_idx]["id"]) 
-                                        cursor.execute("DELETE FROM retenciones_islr WHERE id = %s", (id_real,))
-                                        total_eliminados += 1
+                                        if 0 <= int(row_idx) < len(st.session_state[k_df_editor]):
+                                            id_real = int(st.session_state[k_df_editor].iloc[int(row_idx)]["id"])
+                                            cursor.execute("DELETE FROM retenciones_islr WHERE id = %s", (id_real,))
+                                            total_eliminados += 1
 
                                 # PROCESAR EDICIONES
                                 if estado and "edited_rows" in estado and estado["edited_rows"]:
                                     for row_idx, cambios in estado["edited_rows"].items():
-                                        fila = st.session_state.df_retenciones_editor.iloc[int(row_idx)]
-                                        id_real = int(fila["id"])
-                                        
-                                        for campo_display, valor in cambios.items():
-                                            mapa = {
-                                                "Monto Retenido": "monto_retenido",
-                                                "Base": "monto_operacion",
-                                                "N° Factura": "numero_factura",
-                                                "RIF": "rif_retenido"
-                                            }
-                                            columna_db = mapa.get(campo_display, campo_display)
-                                            valor_final = valor.item() if hasattr(valor, 'item') else valor
-                                            
-                                            query_upd = f"UPDATE retenciones_islr SET {columna_db} = %s WHERE id = %s"
-                                            cursor.execute(query_upd, (valor_final, id_real))
-                                            total_editados += 1
+                                        idx_int = int(row_idx)
+                                        if 0 <= idx_int < len(st.session_state[k_df_editor]):
+                                            fila = st.session_state[k_df_editor].iloc[idx_int]
+                                            id_real = int(fila["id"])
+
+                                            for campo_display, valor in cambios.items():
+                                                mapa = {
+                                                    "Monto Retenido": "monto_retenido",
+                                                    "Base": "monto_operacion",
+                                                    "N° Factura": "numero_factura",
+                                                    "RIF": "rif_retenido",
+                                                }
+                                                columna_db = mapa.get(campo_display, campo_display)
+                                                valor_final = valor.item() if hasattr(valor, "item") else valor
+
+                                                query_upd = f"UPDATE retenciones_islr SET {columna_db} = %s WHERE id = %s"
+                                                cursor.execute(query_upd, (valor_final, id_real))
+                                                total_editados += 1
 
                                 conn.commit()
-                                
+
                                 if total_eliminados > 0 or total_editados > 0:
                                     mensaje = f"✅ Cambios guardados: {total_eliminados} eliminados, {total_editados} editados."
                                     st.success(mensaje)
                                     st.toast(mensaje, icon="💾")
-                                    
-                                    # Limpiar caché global para reflejar los cambios en toda la app
                                     st.cache_data.clear()
-                                    
-                                    import time
                                     time.sleep(1.0)
-                                    
-                                    if "df_retenciones_editor" in st.session_state:
-                                        del st.session_state.df_retenciones_editor
+                                    if k_df_editor in st.session_state:
+                                        del st.session_state[k_df_editor]
                                     st.rerun()
                                 else:
                                     st.info("ℹ️ No se detectaron cambios para guardar.")
-                                    
+
                             except Exception as e:
-                                conn.rollback()
+                                if conn:
+                                    conn.rollback()
                                 st.error(f"❌ Error al sincronizar: {e}")
                             finally:
+                                if cursor:
+                                    try:
+                                        cursor.close()
+                                    except Exception:
+                                        pass
                                 try:
                                     conn.close()
                                 except Exception:
                                     pass
-                        elif not db_actual:
+                        elif not db_actual_h:
                             st.warning("⚠️ No se ha seleccionado una base de datos activa.")
 
             # --- TAB 4: REIMPRESIÓN ---
