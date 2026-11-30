@@ -6925,71 +6925,110 @@ def generar_reporte_multimoneda(conn, mes, ano, db="kingdirver_ca"):
         return pd.DataFrame()
 
 
-def registrar_retencion_islr_db(id_sec, rif, razon_social, direccion, factura, control, fecha, codigo, base, porc, sust, periodo, m_retenido, n_comprobante):
-    db_actual = st.session_state.get('DB_ACTUAL')
+def registrar_retencion_islr_db(
+    id_sec,
+    rif,
+    razon_social,
+    direccion,
+    factura,
+    control,
+    fecha,
+    codigo,
+    base,
+    porc,
+    sust,
+    periodo,
+    m_retenido,
+    n_comprobante,
+):
+    db_actual = st.session_state.get("DB_ACTUAL")
+    if not db_actual:
+        st.error("⚠️ No hay una base de datos activa seleccionada.")
+        return False, 0
+
     conn = conectar_db(db_actual)
-    if not conn: return False, 0
-    
+    if not conn:
+        return False, 0
+
+    cursor = None
     try:
+        if hasattr(conn, "ping"):
+            conn.ping(reconnect=True)
+
         cursor = conn.cursor()
-        
-        # 1. Registrar proveedor con sintaxis compatible con TiDB/MySQL
+        cursor.execute(f"USE `{db_actual}`")
+
+        id_compra_int = int(id_sec) if id_sec is not None else 0
+        if id_compra_int <= 0:
+            raise ValueError("ID de factura en libro_compras inválido.")
+
+        # 1. Registrar o actualizar proveedor en la BD activa
         sql_prov = """
-            INSERT INTO proveedores (rif, razon_social, direccion_fiscal) 
-            VALUES (%s, %s, %s) 
-            ON DUPLICATE KEY UPDATE 
+            INSERT INTO proveedores (rif, razon_social, direccion_fiscal)
+            VALUES (%s, %s, %s)
+            ON DUPLICATE KEY UPDATE
                 direccion_fiscal = VALUES(direccion_fiscal),
                 razon_social = VALUES(razon_social)
         """
-        cursor.execute(sql_prov, (rif, razon_social, direccion))
-        
-        # 2. Insertar retención
+        cursor.execute(sql_prov, (str(rif).strip(), str(razon_social).strip(), str(direccion).strip()))
+
+        # 2. Insertar comprobante en retenciones_islr
         query_insert = """
             INSERT INTO retenciones_islr (
-                id_sec, rif_retenido, numero_factura, numero_control, 
-                fecha_operacion, codigo_concepto, monto_operacion, 
+                id_sec, rif_retenido, numero_factura, numero_control,
+                fecha_operacion, codigo_concepto, monto_operacion,
                 porcentaje_retencion, monto_retenido, periodo_retenido,
                 sustraendo, n_comprob_islr, proveedor_nombre, proveedor_direccion
             ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
-        
         valores = (
-            int(id_sec),           # 1. id_sec
-            str(rif),              # 2. rif_retenido
-            str(factura),          # 3. numero_factura
-            str(control),          # 4. numero_control
-            fecha,                 # 5. fecha_operacion
-            str(codigo),           # 6. codigo_concepto
-            float(base),           # 7. monto_operacion
-            float(porc),           # 8. porcentaje_retencion
-            float(m_retenido),     # 9. monto_retenido
-            str(periodo),          # 10. periodo_retenido
-            float(sust),           # 11. sustraendo
-            str(n_comprobante),    # 12. n_comprob_islr
-            str(razon_social),     # 13. proveedor_nombre
-            str(direccion)         # 14. proveedor_direccion
+            id_compra_int,
+            str(rif).strip(),
+            str(factura).strip(),
+            str(control).strip(),
+            fecha,
+            str(codigo).strip(),
+            float(base),
+            float(porc),
+            float(m_retenido),
+            str(periodo).strip(),
+            float(sust),
+            str(n_comprobante).strip(),
+            str(razon_social).strip(),
+            str(direccion).strip(),
         )
-        
         cursor.execute(query_insert, valores)
-        
-        # 3. Bloqueo exclusivo para ISLR (Actualiza únicamente la columna de ISLR y no toca el IVA)
+
+        # 3. Bloqueo exclusivo de ISLR (no modifica retencion_iva_realizada)
         sql_bloqueo = """
-            UPDATE libro_compras 
-            SET retencion_islr_realizada = 1 
+            UPDATE libro_compras
+            SET retencion_islr_realizada = 1
             WHERE id = %s
         """
-        cursor.execute(sql_bloqueo, (int(id_sec),))
-        
+        cursor.execute(sql_bloqueo, (id_compra_int,))
+
         conn.commit()
-        return True, m_retenido
-        
+        return True, float(m_retenido)
+
     except Exception as e:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         st.error(f"⚠️ Error al guardar: {e}")
-        conn.rollback()
         return False, 0
     finally:
-        if 'cursor' in locals() and cursor: cursor.close()
-        if 'conn' in locals() and conn: conn.close()
+        if cursor:
+            try:
+                cursor.close()
+            except Exception:
+                pass
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 def limpiar_monto_contable(valor):
     if valor is None:
