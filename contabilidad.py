@@ -26492,6 +26492,10 @@ elif opcion_menu == "📚 Libros Fiscales":
             from datetime import date as d_tipo
 
             db_segura_islr = db_actual or st.session_state.get("DB_ACTUAL")
+            if not db_segura_islr:
+                st.warning("⚠️ No se ha seleccionado una base de datos activa.")
+                st.stop()
+
             hoy_islr = d_tipo.today()
             anio_fiscal = int(st.session_state.get("ejercicio_fiscal") or hoy_islr.year)
             mes_defecto = hoy_islr.month
@@ -26528,81 +26532,98 @@ elif opcion_menu == "📚 Libros Fiscales":
 
             col_c1, col_c2 = st.columns(2)
             with col_c1:
-                if st.button("🔍 Consultar Facturas y Proveedores", use_container_width=True, key=f"islr_btn_consultar_{db_segura_islr}"):
-                    conn = conectar_db(db_segura_islr)
-                    if conn:
-                        try:
-                            if db_segura_islr:
+                if st.button(
+                    "🔍 Consultar Facturas y Proveedores",
+                    use_container_width=True,
+                    key=f"islr_btn_consultar_{db_segura_islr}",
+                ):
+                    if f_xml_desde_n > f_xml_hasta_n:
+                        st.warning("⚠️ La fecha 'Desde' no puede ser mayor que 'Hasta'.")
+                    else:
+                        st.session_state[k_islr_ids] = []
+                        conn = conectar_db(db_segura_islr)
+                        if conn:
+                            try:
                                 cur_use = conn.cursor()
                                 try:
                                     cur_use.execute(f"USE `{db_segura_islr}`")
                                 finally:
                                     cur_use.close()
 
-                            st.session_state[k_islr_prov] = ejecutar_consulta(
-                                "SELECT rif, razon_social, direccion_fiscal FROM proveedores", conn
-                            )
+                                st.session_state[k_islr_prov] = ejecutar_consulta(
+                                    "SELECT rif, razon_social, direccion_fiscal FROM proveedores", conn
+                                )
 
-                            query = """
-                                SELECT
-                                    lc.id AS id,
-                                    lc.fecha_operacion AS fecha_operacion,
-                                    NULL AS id_sec,
-                                    lc.rif AS rif_retenido,
-                                    COALESCE(p.razon_social, lc.proveedor, 'PROVEEDOR NO ENCONTRADO') AS proveedor_nombre,
-                                    COALESCE(p.direccion_fiscal, 'DIRECCIÓN NO REGISTRADA') AS proveedor_direccion,
-                                    lc.n_factura AS numero_factura,
-                                    lc.n_control AS numero_control,
-                                    NULL AS codigo_concepto,
-                                    lc.base_imponible AS monto_operacion,
-                                    0.00 AS porcentaje_retencion, 0.00 AS monto_retenido,
-                                    NULL AS periodo_retenido,
-                                    0.00 AS sustraendo,
-                                    NULL AS n_comprob_islr
-                                FROM libro_compras lc
-                                LEFT JOIN (
+                                query = """
                                     SELECT
-                                        TRIM(REPLACE(REPLACE(rif, '-', ''), ' ', '')) AS rif_limpio,
-                                        MAX(razon_social) AS razon_social,
-                                        MAX(direccion_fiscal) AS direccion_fiscal
-                                    FROM proveedores
-                                    GROUP BY TRIM(REPLACE(REPLACE(rif, '-', ''), ' ', ''))
-                                ) p ON TRIM(REPLACE(REPLACE(lc.rif, '-', ''), ' ', '')) = p.rif_limpio
-                                WHERE (
-                                    lc.retencion_islr_realizada = 0
-                                    OR lc.retencion_islr_realizada IS NULL
-                                    OR lc.retencion_islr_realizada = FALSE
-                                )
-                                AND DATE(lc.fecha_operacion) BETWEEN %s AND %s
-                                ORDER BY lc.fecha_operacion ASC
-                            """
+                                        lc.id AS id,
+                                        lc.fecha_operacion AS fecha_operacion,
+                                        NULL AS id_sec,
+                                        lc.rif AS rif_retenido,
+                                        COALESCE(p.razon_social, lc.proveedor, 'PROVEEDOR NO ENCONTRADO') AS proveedor_nombre,
+                                        COALESCE(p.direccion_fiscal, 'DIRECCIÓN NO REGISTRADA') AS proveedor_direccion,
+                                        lc.n_factura AS numero_factura,
+                                        lc.n_control AS numero_control,
+                                        NULL AS codigo_concepto,
+                                        lc.base_imponible AS monto_operacion,
+                                        0.00 AS porcentaje_retencion, 0.00 AS monto_retenido,
+                                        NULL AS periodo_retenido,
+                                        0.00 AS sustraendo,
+                                        NULL AS n_comprob_islr
+                                    FROM libro_compras lc
+                                    LEFT JOIN (
+                                        SELECT
+                                            TRIM(REPLACE(REPLACE(rif, '-', ''), ' ', '')) AS rif_limpio,
+                                            MAX(razon_social) AS razon_social,
+                                            MAX(direccion_fiscal) AS direccion_fiscal
+                                        FROM proveedores
+                                        GROUP BY TRIM(REPLACE(REPLACE(rif, '-', ''), ' ', ''))
+                                    ) p ON TRIM(REPLACE(REPLACE(lc.rif, '-', ''), ' ', '')) = p.rif_limpio
+                                    WHERE (
+                                        lc.retencion_islr_realizada = 0
+                                        OR lc.retencion_islr_realizada IS NULL
+                                        OR lc.retencion_islr_realizada = FALSE
+                                    )
+                                    AND DATE(lc.fecha_operacion) BETWEEN %s AND %s
+                                    ORDER BY lc.fecha_operacion ASC
+                                """
 
-                            df_temp = ejecutar_consulta(query, conn, params=(f_xml_desde_n, f_xml_hasta_n))
+                                df_temp = ejecutar_consulta(query, conn, params=(f_xml_desde_n, f_xml_hasta_n))
 
-                            if df_temp is not None and not df_temp.empty and st.session_state[k_islr_ids]:
-                                df_temp = df_temp[~df_temp["id"].isin(st.session_state[k_islr_ids])]
+                                if df_temp is not None and not df_temp.empty and st.session_state[k_islr_ids]:
+                                    df_temp = df_temp[~df_temp["id"].isin(st.session_state[k_islr_ids])]
 
-                            df_limpio = df_temp.reset_index(drop=True) if df_temp is not None else pd.DataFrame()
-                            st.session_state[k_islr_df] = df_limpio
+                                df_limpio = df_temp.reset_index(drop=True) if df_temp is not None else pd.DataFrame()
+                                st.session_state[k_islr_df] = df_limpio
 
-                            if not st.session_state[k_islr_df].empty:
-                                st.success(f"✅ ¡Se encontraron {len(st.session_state[k_islr_df])} facturas en el rango!")
-                            else:
-                                st.warning(
-                                    f"⚠️ No se encontraron registros de facturas pendientes de retención ISLR entre "
-                                    f"**{f_xml_desde_n}** y **{f_xml_hasta_n}** en `{db_segura_islr}`."
-                                )
+                                if not st.session_state[k_islr_df].empty:
+                                    st.success(f"✅ ¡Se encontraron {len(st.session_state[k_islr_df])} facturas en el rango!")
+                                else:
+                                    st.warning(
+                                        f"⚠️ No se encontraron registros de facturas pendientes de retención ISLR entre "
+                                        f"**{f_xml_desde_n}** y **{f_xml_hasta_n}** en `{db_segura_islr}`."
+                                    )
 
-                        except Exception as e:
-                            st.error(f"❌ Error al consultar la base de datos: {e}")
-                        finally:
-                            conn.close()
+                            except Exception as e:
+                                st.error(f"❌ Error al consultar la base de datos: {e}")
+                            finally:
+                                conn.close()
 
             with col_c2:
-                if st.button("🔄 Refrescar Directorio Manualmente", use_container_width=True, key=f"islr_btn_refrescar_{db_segura_islr}"):
+                if st.button(
+                    "🔄 Refrescar Directorio Manualmente",
+                    use_container_width=True,
+                    key=f"islr_btn_refrescar_{db_segura_islr}",
+                ):
                     conn = conectar_db(db_segura_islr)
                     if conn:
                         try:
+                            cur_use = conn.cursor()
+                            try:
+                                cur_use.execute(f"USE `{db_segura_islr}`")
+                            finally:
+                                cur_use.close()
+
                             st.session_state[k_islr_prov] = ejecutar_consulta(
                                 "SELECT rif, razon_social, direccion_fiscal FROM proveedores", conn
                             )
@@ -26669,14 +26690,18 @@ elif opcion_menu == "📚 Libros Fiscales":
                     idx_sel = filas_sel[0]
                     if 0 <= idx_sel < len(df_actual):
                         f_data = df_actual.iloc[idx_sel]
+                        fecha_dt = pd.to_datetime(f_data.get("fecha_operacion"), errors="coerce")
+                        fecha_obj = fecha_dt.date() if pd.notna(fecha_dt) else d_tipo.today()
+                        periodo_str = fecha_obj.strftime("%Y%m")
+                        fecha_emision_str = fecha_obj.strftime("%d/%m/%Y")
 
                         with st.form(key=f"form_final_islr_{db_segura_islr}_{f_data['id']}"):
                             st.markdown("#### 🛠️ Datos del Comprobante")
                             c1, c2, c3 = st.columns([3, 4, 5])
 
                             rif_r = c1.text_input("RIF", value=str(f_data["rif_retenido"]))
-                            id_seguro = f_data.get("id") or 0
-                            val_sugerido = f_data["fecha_operacion"].strftime("%Y%m") + str(id_seguro).zfill(8)
+                            id_seguro = int(f_data.get("id") or 0)
+                            val_sugerido = periodo_str + str(id_seguro).zfill(8)
                             n_comprob_manual = c2.text_input("N° Comprobante (Manual)", value=val_sugerido)
 
                             valor_razon = str(f_data.get("proveedor_nombre", ""))
@@ -26687,7 +26712,7 @@ elif opcion_menu == "📚 Libros Fiscales":
                                 valor_razon = ""
                                 valor_dir = ""
 
-                            if valor_dir in ["DIRECCIÓN NO REGISTRADA", "NONE", ""]:
+                            if valor_dir in ["DIRECCIÓN NO REGISTRADA", "NONE", "None", ""]:
                                 valor_dir = ""
 
                             razon_r = c3.text_input("Razón Social", value=valor_razon, key=f"islr_razon_{db_segura_islr}_{id_seguro}")
@@ -26703,8 +26728,9 @@ elif opcion_menu == "📚 Libros Fiscales":
                                     key=f"islr_dir_{db_segura_islr}_{id_seguro}",
                                 )
 
+                            base_num = float(pd.to_numeric(f_data.get("monto_operacion"), errors="coerce") or 0.0)
                             c7, c8, c9 = st.columns(3)
-                            base_r = c7.number_input("Base Imponible", value=float(f_data["monto_operacion"]))
+                            base_r = c7.number_input("Base Imponible", value=base_num)
                             porc_r = c8.number_input("% Retención", value=3.0)
                             codigo_r = c9.text_input("Código Concepto", value="001", help="Ingresa el código del SENIAT (ej. 001, 002)")
 
@@ -26713,7 +26739,7 @@ elif opcion_menu == "📚 Libros Fiscales":
                             except ValueError:
                                 porc_actual = 0.0
 
-                            if rif_r.upper().startswith(("V", "E")) and porc_actual > 0:
+                            if rif_r.strip().upper().startswith(("V", "E")) and porc_actual > 0:
                                 val_sust = calcular_sustraendo(porc_actual)
                             else:
                                 val_sust = 0.00
@@ -26734,15 +26760,16 @@ elif opcion_menu == "📚 Libros Fiscales":
                                     st.error(f"⚠️ El comprobante **{n_comprob_manual}** ya existe.")
                                 else:
                                     exito, _ = registrar_retencion_islr_db(
-                                        int(id_seguro), rif_r, razon_r, dir_r,
+                                        id_seguro, rif_r, razon_r, dir_r,
                                         str(f_data["numero_factura"]), str(f_data["numero_control"]),
-                                        f_data["fecha_operacion"], codigo_r, base_r, porc_r,
-                                        sust_r, f_data["fecha_operacion"].strftime("%Y%m"),
+                                        fecha_obj, codigo_r, base_r, porc_r,
+                                        sust_r, periodo_str,
                                         m_final, n_comprob_manual,
                                     )
 
                                     if exito:
-                                        st.session_state[k_islr_ids].append(id_seguro)
+                                        if id_seguro not in st.session_state[k_islr_ids]:
+                                            st.session_state[k_islr_ids].append(id_seguro)
                                         st.session_state[k_islr_hist].append({
                                             "factura": str(f_data["numero_factura"]),
                                             "proveedor": razon_r,
@@ -26758,8 +26785,8 @@ elif opcion_menu == "📚 Libros Fiscales":
                                             "porcentaje": porc_r,
                                             "sustraendo": sust_r,
                                             "total_retenido": m_final,
-                                            "fecha_emision": f_data["fecha_operacion"].strftime("%d/%m/%Y"),
-                                            "fecha_operacion": f_data["fecha_operacion"],
+                                            "fecha_emision": fecha_emision_str,
+                                            "fecha_operacion": fecha_obj,
                                             "n_comprobante": n_comprob_manual,
                                         }
                                         st.session_state[k_islr_pdf_listo] = True
@@ -26774,24 +26801,29 @@ elif opcion_menu == "📚 Libros Fiscales":
                 pdf_bytes = b""
                 if conn_pdf:
                     try:
-                        pdf_bytes = generar_comprobante_pdf(st.session_state[k_islr_datos_pdf], conn_pdf)
+                        pdf_bytes = generar_comprobante_pdf(st.session_state[k_islr_datos_pdf], conn_pdf) or b""
                     finally:
                         conn_pdf.close()
 
-                st.download_button(
-                    label="📥 DESCARGAR COMPROBANTE PDF AHORA",
-                    data=pdf_bytes,
-                    file_name=f"Retencion_{st.session_state[k_islr_datos_pdf]['n_comprobante']}.pdf",
-                    mime="application/pdf",
-                    use_container_width=True,
-                    key=f"islr_btn_download_final_{db_segura_islr}",
-                )
+                if pdf_bytes:
+                    st.download_button(
+                        label="📥 DESCARGAR COMPROBANTE PDF AHORA",
+                        data=pdf_bytes,
+                        file_name=f"Retencion_{st.session_state[k_islr_datos_pdf]['n_comprobante']}.pdf",
+                        mime="application/pdf",
+                        use_container_width=True,
+                        key=f"islr_btn_download_final_{db_segura_islr}",
+                    )
+                else:
+                    st.error("❌ No se pudo generar el contenido del PDF del comprobante.")
 
                 if st.button("➕ Registrar otra retención", key=f"islr_btn_otra_{db_segura_islr}"):
                     st.session_state[k_islr_pdf_listo] = False
                     st.session_state[k_islr_datos_pdf] = None
                     st.rerun()
 
+
+            
             with tab3:
                 # --- SECCIÓN: EDITOR DE HISTORIAL ---
                 st.divider()
