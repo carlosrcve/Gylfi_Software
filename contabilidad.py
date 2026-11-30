@@ -26536,7 +26536,8 @@ elif opcion_menu == "📚 Libros Fiscales":
                             if df_temp is not None and not df_temp.empty and st.session_state[k_islr_ids]:
                                 df_temp = df_temp[~df_temp["id"].isin(st.session_state[k_islr_ids])]
 
-                            st.session_state[k_islr_df] = df_temp if df_temp is not None else pd.DataFrame()
+                            df_limpio = df_temp.reset_index(drop=True) if df_temp is not None else pd.DataFrame()
+                            st.session_state[k_islr_df] = df_limpio
 
                             if not st.session_state[k_islr_df].empty:
                                 st.success(f"✅ ¡Se encontraron {len(st.session_state[k_islr_df])} facturas en el rango!")
@@ -26580,13 +26581,20 @@ elif opcion_menu == "📚 Libros Fiscales":
                         ~st.session_state[k_islr_df]["id"].isin(st.session_state[k_islr_ids])
                     ]
 
-            if k_islr_df in st.session_state and not st.session_state[k_islr_df].empty:
+            df_actual = (
+                st.session_state[k_islr_df].reset_index(drop=True)
+                if k_islr_df in st.session_state and not st.session_state[k_islr_df].empty
+                else pd.DataFrame()
+            )
+            st.session_state[k_islr_df] = df_actual
+
+            if not df_actual.empty:
                 columnas_a_mostrar = [
                     "fecha_operacion", "rif_retenido", "proveedor_nombre",
                     "numero_factura", "numero_control", "monto_operacion",
                 ]
 
-                df_temp = st.session_state[k_islr_df][columnas_a_mostrar].copy()
+                df_temp = df_actual[columnas_a_mostrar].copy()
 
                 if "monto_operacion" in df_temp.columns:
                     df_temp["monto_operacion"] = pd.to_numeric(df_temp["monto_operacion"], errors="coerce").fillna(0.0)
@@ -26610,104 +26618,107 @@ elif opcion_menu == "📚 Libros Fiscales":
                     key=f"islr_tabla_facturas_{db_segura_islr}",
                 )
 
-                if sel_f.selection.rows:
-                    f_data = st.session_state[k_islr_df].iloc[sel_f.selection.rows[0]]
+                filas_sel = sel_f.selection.rows if sel_f and sel_f.selection else []
+                if filas_sel:
+                    idx_sel = filas_sel[0]
+                    if 0 <= idx_sel < len(df_actual):
+                        f_data = df_actual.iloc[idx_sel]
 
-                    with st.form(key=f"form_final_islr_{db_segura_islr}_{f_data['id']}"):
-                        st.markdown("#### 🛠️ Datos del Comprobante")
-                        c1, c2, c3 = st.columns([3, 4, 5])
+                        with st.form(key=f"form_final_islr_{db_segura_islr}_{f_data['id']}"):
+                            st.markdown("#### 🛠️ Datos del Comprobante")
+                            c1, c2, c3 = st.columns([3, 4, 5])
 
-                        rif_r = c1.text_input("RIF", value=str(f_data["rif_retenido"]))
-                        id_seguro = f_data.get("id") or 0
-                        val_sugerido = f_data["fecha_operacion"].strftime("%Y%m") + str(id_seguro).zfill(8)
-                        n_comprob_manual = c2.text_input("N° Comprobante (Manual)", value=val_sugerido)
+                            rif_r = c1.text_input("RIF", value=str(f_data["rif_retenido"]))
+                            id_seguro = f_data.get("id") or 0
+                            val_sugerido = f_data["fecha_operacion"].strftime("%Y%m") + str(id_seguro).zfill(8)
+                            n_comprob_manual = c2.text_input("N° Comprobante (Manual)", value=val_sugerido)
 
-                        valor_razon = str(f_data.get("proveedor_nombre", ""))
-                        valor_dir = str(f_data.get("proveedor_direccion", ""))
+                            valor_razon = str(f_data.get("proveedor_nombre", ""))
+                            valor_dir = str(f_data.get("proveedor_direccion", ""))
 
-                        if valor_razon == "PROVEEDOR NO ENCONTRADO":
-                            st.warning("⚠️ Proveedor no encontrado en el directorio. Por favor ingrese los datos manualmente:")
-                            valor_razon = ""
-                            valor_dir = ""
+                            if valor_razon == "PROVEEDOR NO ENCONTRADO":
+                                st.warning("⚠️ Proveedor no encontrado en el directorio. Por favor ingrese los datos manualmente:")
+                                valor_razon = ""
+                                valor_dir = ""
 
-                        if valor_dir in ["DIRECCIÓN NO REGISTRADA", "NONE", ""]:
-                            valor_dir = ""
+                            if valor_dir in ["DIRECCIÓN NO REGISTRADA", "NONE", ""]:
+                                valor_dir = ""
 
-                        razon_r = c3.text_input("Razón Social", value=valor_razon, key=f"islr_razon_{db_segura_islr}_{id_seguro}")
+                            razon_r = c3.text_input("Razón Social", value=valor_razon, key=f"islr_razon_{db_segura_islr}_{id_seguro}")
 
-                        if valor_dir.strip() != "":
-                            dir_r = st.text_input("Dirección", value=valor_dir, key=f"islr_dir_{db_segura_islr}_{id_seguro}")
-                        else:
-                            st.warning("⚠️ PROVEEDOR SIN DIRECCIÓN REGISTRADA")
-                            dir_r = st.text_input(
-                                "Dirección",
-                                value="",
-                                placeholder="Escriba la dirección fiscal aquí...",
-                                key=f"islr_dir_{db_segura_islr}_{id_seguro}",
-                            )
-
-                        c7, c8, c9 = st.columns(3)
-                        base_r = c7.number_input("Base Imponible", value=float(f_data["monto_operacion"]))
-                        porc_r = c8.number_input("% Retención", value=3.0)
-                        codigo_r = c9.text_input("Código Concepto", value="001", help="Ingresa el código del SENIAT (ej. 001, 002)")
-
-                        try:
-                            porc_actual = float(porc_r) if porc_r is not None else 0.0
-                        except ValueError:
-                            porc_actual = 0.0
-
-                        if rif_r.upper().startswith(("V", "E")) and porc_actual > 0:
-                            val_sust = calcular_sustraendo(porc_actual)
-                        else:
-                            val_sust = 0.00
-
-                        sust_r = c9.number_input(
-                            "Sustraendo",
-                            value=float(val_sust),
-                            format="%.2f",
-                            key=f"islr_sust_{db_segura_islr}_{id_seguro}",
-                        )
-
-                        btn_procesar = st.form_submit_button("🚀 Procesar y Guardar")
-
-                        if btn_procesar:
-                            m_final = round(float((float(base_r) * (float(porc_r) / 100)) - float(sust_r)), 2)
-
-                            if comprobar_existencia_comprobante(n_comprob_manual):
-                                st.error(f"⚠️ El comprobante **{n_comprob_manual}** ya existe.")
+                            if valor_dir.strip() != "":
+                                dir_r = st.text_input("Dirección", value=valor_dir, key=f"islr_dir_{db_segura_islr}_{id_seguro}")
                             else:
-                                exito, _ = registrar_retencion_islr_db(
-                                    int(id_seguro), rif_r, razon_r, dir_r,
-                                    str(f_data["numero_factura"]), str(f_data["numero_control"]),
-                                    f_data["fecha_operacion"], codigo_r, base_r, porc_r,
-                                    sust_r, f_data["fecha_operacion"].strftime("%Y%m"),
-                                    m_final, n_comprob_manual,
+                                st.warning("⚠️ PROVEEDOR SIN DIRECCIÓN REGISTRADA")
+                                dir_r = st.text_input(
+                                    "Dirección",
+                                    value="",
+                                    placeholder="Escriba la dirección fiscal aquí...",
+                                    key=f"islr_dir_{db_segura_islr}_{id_seguro}",
                                 )
 
-                                if exito:
-                                    st.session_state[k_islr_ids].append(id_seguro)
-                                    st.session_state[k_islr_hist].append({
-                                        "factura": str(f_data["numero_factura"]),
-                                        "proveedor": razon_r,
-                                        "comprobante": n_comprob_manual,
-                                        "monto": m_final,
-                                    })
-                                    st.session_state[k_islr_datos_pdf] = {
-                                        "agente": DATOS_EMPRESA,
-                                        "sujeto": {"rif": rif_r, "nombre": razon_r, "direccion": dir_r},
-                                        "factura": str(f_data["numero_factura"]),
-                                        "control": str(f_data["numero_control"]),
-                                        "base": base_r,
-                                        "porcentaje": porc_r,
-                                        "sustraendo": sust_r,
-                                        "total_retenido": m_final,
-                                        "fecha_emision": f_data["fecha_operacion"].strftime("%d/%m/%Y"),
-                                        "fecha_operacion": f_data["fecha_operacion"],
-                                        "n_comprobante": n_comprob_manual,
-                                    }
-                                    st.session_state[k_islr_pdf_listo] = True
-                                    st.success(f"✅ Comprobante N° {n_comprob_manual} registrado y factura inhabilitada de la lista.")
-                                    st.rerun()
+                            c7, c8, c9 = st.columns(3)
+                            base_r = c7.number_input("Base Imponible", value=float(f_data["monto_operacion"]))
+                            porc_r = c8.number_input("% Retención", value=3.0)
+                            codigo_r = c9.text_input("Código Concepto", value="001", help="Ingresa el código del SENIAT (ej. 001, 002)")
+
+                            try:
+                                porc_actual = float(porc_r) if porc_r is not None else 0.0
+                            except ValueError:
+                                porc_actual = 0.0
+
+                            if rif_r.upper().startswith(("V", "E")) and porc_actual > 0:
+                                val_sust = calcular_sustraendo(porc_actual)
+                            else:
+                                val_sust = 0.00
+
+                            sust_r = c9.number_input(
+                                "Sustraendo",
+                                value=float(val_sust),
+                                format="%.2f",
+                                key=f"islr_sust_{db_segura_islr}_{id_seguro}",
+                            )
+
+                            btn_procesar = st.form_submit_button("🚀 Procesar y Guardar")
+
+                            if btn_procesar:
+                                m_final = round(float((float(base_r) * (float(porc_r) / 100)) - float(sust_r)), 2)
+
+                                if comprobar_existencia_comprobante(n_comprob_manual):
+                                    st.error(f"⚠️ El comprobante **{n_comprob_manual}** ya existe.")
+                                else:
+                                    exito, _ = registrar_retencion_islr_db(
+                                        int(id_seguro), rif_r, razon_r, dir_r,
+                                        str(f_data["numero_factura"]), str(f_data["numero_control"]),
+                                        f_data["fecha_operacion"], codigo_r, base_r, porc_r,
+                                        sust_r, f_data["fecha_operacion"].strftime("%Y%m"),
+                                        m_final, n_comprob_manual,
+                                    )
+
+                                    if exito:
+                                        st.session_state[k_islr_ids].append(id_seguro)
+                                        st.session_state[k_islr_hist].append({
+                                            "factura": str(f_data["numero_factura"]),
+                                            "proveedor": razon_r,
+                                            "comprobante": n_comprob_manual,
+                                            "monto": m_final,
+                                        })
+                                        st.session_state[k_islr_datos_pdf] = {
+                                            "agente": DATOS_EMPRESA,
+                                            "sujeto": {"rif": rif_r, "nombre": razon_r, "direccion": dir_r},
+                                            "factura": str(f_data["numero_factura"]),
+                                            "control": str(f_data["numero_control"]),
+                                            "base": base_r,
+                                            "porcentaje": porc_r,
+                                            "sustraendo": sust_r,
+                                            "total_retenido": m_final,
+                                            "fecha_emision": f_data["fecha_operacion"].strftime("%d/%m/%Y"),
+                                            "fecha_operacion": f_data["fecha_operacion"],
+                                            "n_comprobante": n_comprob_manual,
+                                        }
+                                        st.session_state[k_islr_pdf_listo] = True
+                                        st.success(f"✅ Comprobante N° {n_comprob_manual} registrado y factura inhabilitada de la lista.")
+                                        st.rerun()
 
             # Bloque de descarga
             if st.session_state[k_islr_pdf_listo] and st.session_state[k_islr_datos_pdf]:
