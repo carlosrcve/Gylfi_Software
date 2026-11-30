@@ -5986,7 +5986,7 @@ def mostrar_interfaz_retencion_iva(EMPRESA, f_inicio_global, f_fin_global):
             
             # Inicializamos la variable aquí para que siempre exista
             opcion_busqueda = None 
-            
+            # jairo
             if not df_historial.empty:
                 opciones = {row['id']: f"Comp: {row['nro_comp']} | {row['razon']}" for i, row in df_historial.iterrows()}
 
@@ -6338,11 +6338,15 @@ def mostrar_interfaz_retencion_iva(EMPRESA, f_inicio_global, f_fin_global):
                                 y_firmas = pos_y_actual + 30
 
                             import os
-                            ruta_firma = os.path.join("assets", "cielo.png")
 
-                            # Dibujar firma e imágenes alineadas
-                            if os.path.exists(ruta_firma):
+                            ruta_firma = obtener_ruta_sello_firma(
+                                db_nombre=db_actual or st.session_state.get("DB_ACTUAL"),
+                                datos_emp=datos_empresa,
+                            )
+
+                            if ruta_firma:
                                 pdf.image(ruta_firma, x=55, y=y_firmas - 20, w=35)
+
                                 
                             pdf.set_font("Arial", "B", 8)
                             pdf.line(40, y_firmas, 110, y_firmas)
@@ -16037,6 +16041,40 @@ def estado_contable_documento(doc: dict, docs_contabilizados: set[str], prefijo_
     if candidatos & docs_contabilizados:
         return "✅ Contabilizado"
     return "⏳ Pendiente"
+
+import os
+
+def obtener_ruta_sello_firma(db_nombre=None, datos_emp=None):
+    base_dir = os.path.join("assets", "firmas") # o "assets"
+    clave_db = (db_nombre or "").strip().lower()
+    rif_limpio = "".join(ch for ch in str((datos_emp or {}).get("rif", "")).upper() if ch.isalnum())
+
+    # Mapeo explícito por base de datos o RIF
+    mapa_por_db = {
+        "rishon_letzion_ca": os.path.join(base_dir, "rishon_letzion.png"),
+        "pedacito_de_cielo": os.path.join("assets", "cielo.png"),
+    }
+
+    mapa_por_rif = {
+        "J12345678": os.path.join(base_dir, "rishon_letzion.png"),
+        "J405133520": os.path.join("assets", "cielo.png"),
+    }
+
+    candidatos = []
+    if clave_db in mapa_por_db:
+        candidatos.append(mapa_por_db[clave_db])
+    if rif_limpio in mapa_por_rif:
+        candidatos.append(mapa_por_rif[rif_limpio])
+    if clave_db:
+        candidatos.append(os.path.join(base_dir, f"{clave_db}.png"))
+        candidatos.append(os.path.join("assets", f"{clave_db}.png"))
+
+    for ruta in candidatos:
+        if ruta and os.path.isfile(ruta):
+            return ruta
+
+    return None
+
 
 def gestionar_sidebar():
     user_rol = str(st.session_state.get('rol', 'admin')).strip().lower()
@@ -26823,7 +26861,7 @@ elif opcion_menu == "📚 Libros Fiscales":
                     st.rerun()
 
 
-            
+
             with tab3:
                 # --- SECCIÓN: EDITOR DE HISTORIAL ---
                 st.divider()
