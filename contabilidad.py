@@ -23165,11 +23165,13 @@ elif opcion_menu == "📝 Asientos Contables":
                                 break
 
                         v_debe = float(df_subido['Debe'].sum())
+                        v_haber = float(df_subido['Haber'].abs().sum())  # toma la magnitud sin restar por el signo menos
+                        diferencia = v_debe - v_haber  # 644194.0 - 644194.0 = 0.0
                         v_haber_real = float(df_subido['Haber'].sum())
                         v_haber_abs = float(df_subido['Haber'].abs().sum())
 
                         # Usa v_haber_abs si el signo menos en Excel es solo representación de ajuste/contrapartida
-                        v_haber_validar = v_haber_abs if (v_haber_real < 0 and abs(v_debe + v_haber_abs) < 0.01) else v_haber_real
+                        v_haber_validar = v_haber_abs if (v_haber_real < 0 and abs(v_debe - v_haber_abs) < 0.01) else v_haber_real
                         diferencia = v_debe - v_haber_validar
 
                         st.markdown("---")
