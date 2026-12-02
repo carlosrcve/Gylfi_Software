@@ -23172,7 +23172,7 @@ elif opcion_menu == "📝 Asientos Contables":
 
                         # Usa v_haber_abs si el signo menos en Excel es solo representación de ajuste/contrapartida
                         v_haber_validar = v_haber_abs if (v_haber_real < 0 and abs( v_debe - v_haber_abs) < 0.01) else v_haber_real
-                        diferencia = v_debe - v_haber_validar
+                        diferencia = -(v_debe) - v_haber_validar
 
                         st.markdown("---")
                         c1, c2, c3 = st.columns(3)
