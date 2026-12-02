@@ -23100,60 +23100,62 @@ elif opcion_menu == "📝 Asientos Contables":
                     try:
                         df_subido = pd.read_excel(archivo_excel, header=None, skiprows=1, dtype=object)
 
-                        # Elimina columnas que estén 100% vacías (por ejemplo, columna A vacía a la izquierda)
-                        df_subido = df_subido.dropna(axis=1, how='all')
+                        # 1. Quita columnas completamente vacías y filas completamente vacías
+                        df_subido = df_subido.dropna(axis=1, how='all').dropna(how='all').reset_index(drop=True)
 
-                        # Si aún quedan más de 9 columnas, ajusta la lista al número exacto de columnas
-                        nombres_base = [
-                            'id_ex', 'N_comprobante', 'Descripcion', 'Fecha',
+                        # 2. Si hay 9 columnas con 'id', quita la primera (columna id) antes de renombrar
+                        nombres_8 = [
+                            'N_comprobante', 'Descripcion', 'Fecha',
                             'plan_de_cuentas', 'cuenta_contable', 'Ref', 'Debe', 'Haber'
                         ]
-                        if len(df_subido.columns) == len(nombres_base):
-                            df_subido.columns = nombres_base
-                        elif len(df_subido.columns) > len(nombres_base):
-                            extras = [f"extra_{i}" for i in range(len(df_subido.columns) - len(nombres_base))]
-                            df_subido.columns = nombres_base + extras
-                            df_subido = df_subido.drop(columns=extras)
+                        if len(df_subido.columns) == 9:
+                            df_subido = df_subido.iloc[:, 1:].copy()
+                            df_subido.columns = nombres_8
+                        elif len(df_subido.columns) == 8:
+                            df_subido.columns = nombres_8
+                        elif len(df_subido.columns) > 9:
+                            # Si trae 'id' + columnas extra, quita 'id' (índice 0) y toma las 8 siguientes
+                            df_subido = df_subido.iloc[:, 1:9].copy()
+                            df_subido.columns = nombres_8
                         else:
                             raise ValueError(
-                                f"El archivo tiene {len(df_subido.columns)} columnas con datos; se esperaban {len(nombres_base)}."
+                                f"El archivo tiene {len(df_subido.columns)} columnas con datos; se esperaban al menos 8."
                             )
 
-                        if 'id_ex' in df_subido.columns:
-                            df_subido = df_subido.drop(columns=['id_ex'])
-
-                        # Elimina filas completamente vacías
-                        df_subido = df_subido.dropna(how='all').reset_index(drop=True)
-
-                        # Si la primera fila repite encabezados, la quita
+                        # 3. Si la primera fila repite encabezados, la elimina
                         if not df_subido.empty and str(df_subido.iloc[0, 0]).strip().lower() in ['n_comprobante', 'nan', 'none']:
                             df_subido = df_subido.iloc[1:].reset_index(drop=True)
 
+                        # 4. Limpieza de tipos y montos numéricos directamente en Debe y Haber
+                        df_subido['Descripcion'] = df_subido['Descripcion'].fillna('').astype(str).str.strip()
                         df_subido['Fecha'] = pd.to_datetime(df_subido['Fecha'], errors='coerce').dt.date
+                        df_subido['plan_de_cuentas'] = df_subido['plan_de_cuentas'].fillna('').astype(str).str.strip()
+                        df_subido['cuenta_contable'] = df_subido['cuenta_contable'].fillna('').astype(str).str.strip()
+                        df_subido['Ref'] = df_subido['Ref'].fillna('').astype(str).str.strip()
 
-                        df_subido['Debe_num'] = df_subido['Debe'].apply(limpiar_monto_contable)
-                        df_subido['Haber_num'] = df_subido['Haber'].apply(limpiar_monto_contable)
+                        df_subido['Debe'] = df_subido['Debe'].apply(limpiar_monto_contable).astype(float)
+                        df_subido['Haber'] = df_subido['Haber'].apply(limpiar_monto_contable).astype(float)
 
                         st.write("### ✅ Vista previa del archivo:")
                         st.dataframe(
                             df_subido.style.format({
-                                'Debe': lambda x: formato_contable(limpiar_monto_contable(x)),
-                                'Haber': lambda x: formato_contable(limpiar_monto_contable(x))
+                                'Debe': formato_contable,
+                                'Haber': formato_contable
                             }),
                             hide_index=True, use_container_width=True
                         )
 
-                        resumen_comprobantes = df_subido.groupby('N_comprobante', dropna=False)[['Debe_num', 'Haber_num']].sum().reset_index()
+                        resumen_comprobantes = df_subido.groupby('N_comprobante', dropna=False)[['Debe', 'Haber']].sum().reset_index()
 
                         st.write("### 📊 Auditoría por Comprobante:")
                         todo_cuadrado = True
                         for _, fila in resumen_comprobantes.iterrows():
-                            if abs(float(fila['Debe_num']) - float(fila['Haber_num'])) >= 0.01:
+                            if abs(float(fila['Debe']) - float(fila['Haber'])) >= 0.01:
                                 todo_cuadrado = False
                                 break
 
-                        v_debe = df_subido['Debe_num'].sum()
-                        v_haber = df_subido['Haber_num'].sum()
+                        v_debe = float(df_subido['Debe'].sum())
+                        v_haber = float(df_subido['Haber'].sum())
 
                         st.markdown("---")
                         c1, c2, c3 = st.columns(3)
@@ -23163,8 +23165,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         if todo_cuadrado and abs(v_debe - v_haber) < 0.01:
                             c3.success("✅ TODO EL ARCHIVO CUADRA")
                             if st.button("🚀 Confirmar e Importar"):
-                                df_final_import = df_subido.drop(columns=['Debe_num', 'Haber_num'])
-                                if cargar_saldos_iniciales_db(df_final_import, nombre_db=db_actual):
+                                if cargar_saldos_iniciales_db(df_subido, nombre_db=db_actual):
                                     st.session_state[f'exito_guardado_{db_actual}'] = True
                                     st.cache_data.clear()
                                     st.balloons()
