@@ -23169,7 +23169,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         v_haber_abs = float(df_subido['Haber'].abs().sum())
 
                         # Usa v_haber_abs si el signo menos en Excel es solo representación de ajuste/contrapartida
-                        v_haber_validar = v_haber_abs if (v_haber_real < 0 and abs(v_debe - v_haber_abs) < 0.01) else v_haber_real
+                        v_haber_validar = v_haber_abs if (v_haber_real < 0 and abs(v_debe + v_haber_abs) < 0.01) else v_haber_real
                         diferencia = v_debe - v_haber_validar
 
                         st.markdown("---")
