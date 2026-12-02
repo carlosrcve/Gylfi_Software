@@ -23099,11 +23099,34 @@ elif opcion_menu == "📝 Asientos Contables":
                 if archivo_excel:
                     try:
                         df_subido = pd.read_excel(archivo_excel, header=None, skiprows=1, dtype=object)
-                        df_subido.columns = ['id_ex', 'N_comprobante', 'Descripcion', 'Fecha', 
-                                             'plan_de_cuentas', 'cuenta_contable', 'Ref', 'Debe', 'Haber']
-                        df_subido = df_subido.drop(columns=['id_ex'])
-                        
-                        if str(df_subido.iloc[0, 0]).lower() in ['n_comprobante', 'nan']:
+
+                        # Elimina columnas que estén 100% vacías (por ejemplo, columna A vacía a la izquierda)
+                        df_subido = df_subido.dropna(axis=1, how='all')
+
+                        # Si aún quedan más de 9 columnas, ajusta la lista al número exacto de columnas
+                        nombres_base = [
+                            'id_ex', 'N_comprobante', 'Descripcion', 'Fecha',
+                            'plan_de_cuentas', 'cuenta_contable', 'Ref', 'Debe', 'Haber'
+                        ]
+                        if len(df_subido.columns) == len(nombres_base):
+                            df_subido.columns = nombres_base
+                        elif len(df_subido.columns) > len(nombres_base):
+                            extras = [f"extra_{i}" for i in range(len(df_subido.columns) - len(nombres_base))]
+                            df_subido.columns = nombres_base + extras
+                            df_subido = df_subido.drop(columns=extras)
+                        else:
+                            raise ValueError(
+                                f"El archivo tiene {len(df_subido.columns)} columnas con datos; se esperaban {len(nombres_base)}."
+                            )
+
+                        if 'id_ex' in df_subido.columns:
+                            df_subido = df_subido.drop(columns=['id_ex'])
+
+                        # Elimina filas completamente vacías
+                        df_subido = df_subido.dropna(how='all').reset_index(drop=True)
+
+                        # Si la primera fila repite encabezados, la quita
+                        if not df_subido.empty and str(df_subido.iloc[0, 0]).strip().lower() in ['n_comprobante', 'nan', 'none']:
                             df_subido = df_subido.iloc[1:].reset_index(drop=True)
 
                         df_subido['Fecha'] = pd.to_datetime(df_subido['Fecha'], errors='coerce').dt.date
@@ -23116,15 +23139,19 @@ elif opcion_menu == "📝 Asientos Contables":
                             df_subido.style.format({
                                 'Debe': lambda x: formato_contable(limpiar_monto_contable(x)),
                                 'Haber': lambda x: formato_contable(limpiar_monto_contable(x))
-                            }), 
+                            }),
                             hide_index=True, use_container_width=True
                         )
 
-                        resumen_comprobantes = df_subido.groupby('N_comprobante')[['Debe_num', 'Haber_num']].sum().reset_index()
-                        
+                        resumen_comprobantes = df_subido.groupby('N_comprobante', dropna=False)[['Debe_num', 'Haber_num']].sum().reset_index()
+
                         st.write("### 📊 Auditoría por Comprobante:")
                         todo_cuadrado = True
-                        
+                        for _, fila in resumen_comprobantes.iterrows():
+                            if abs(float(fila['Debe_num']) - float(fila['Haber_num'])) >= 0.01:
+                                todo_cuadrado = False
+                                break
+
                         v_debe = df_subido['Debe_num'].sum()
                         v_haber = df_subido['Haber_num'].sum()
 
@@ -23132,7 +23159,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         c1, c2, c3 = st.columns(3)
                         c1.metric("TOTAL GENERAL DEBE", formato_contable(v_debe))
                         c2.metric("TOTAL GENERAL HABER", formato_contable(v_haber))
-                        
+
                         if todo_cuadrado and abs(v_debe - v_haber) < 0.01:
                             c3.success("✅ TODO EL ARCHIVO CUADRA")
                             if st.button("🚀 Confirmar e Importar"):
