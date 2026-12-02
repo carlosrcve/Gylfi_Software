@@ -23086,6 +23086,8 @@ elif opcion_menu == "📝 Asientos Contables":
             # ==========================================
             # PESTAÑA 2: IMPORTAR EXCEL
             # ==========================================
+            import numpy as np
+
             with tab2:
                 st.markdown("### 📤 Cargar nuevo Comprobante de Apertura")
 
@@ -23106,7 +23108,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         # Elimina filas completamente vacías
                         df_raw = df_raw.dropna(how='all').reset_index(drop=True)
 
-                        # Si el Excel no trajo encabezados reconocibles (ej. Unnamed: 0), lee con skiprows=1 y 9 columnas
+                        # Si el Excel no trajo encabezados reconocibles, lee con skiprows=1 y 9 columnas
                         columnas_esperadas = [
                             'id', 'n_comprobante', 'descripcion', 'fecha',
                             'plan_de_cuentas', 'cuenta_contable', 'ref', 'debe', 'haber'
@@ -23114,18 +23116,16 @@ elif opcion_menu == "📝 Asientos Contables":
                         if not set(columnas_esperadas).issubset(set(df_raw.columns)):
                             df_tmp = pd.read_excel(archivo_excel, header=None, skiprows=1, dtype=object)
                             df_tmp = df_tmp.dropna(how='all').reset_index(drop=True)
-                            # Toma las primeras 9 columnas útiles si hay más
                             if len(df_tmp.columns) >= 9:
                                 df_tmp = df_tmp.iloc[:, :9].copy()
                                 df_tmp.columns = columnas_esperadas
-                                # Si la fila 0 repite el encabezado, la quita
                                 if str(df_tmp.iloc[0, 1]).strip().lower() == 'n_comprobante':
                                     df_tmp = df_tmp.iloc[1:].reset_index(drop=True)
                                 df_raw = df_tmp
                             else:
                                 raise ValueError(f"Se esperaban 9 columnas y se encontraron {len(df_tmp.columns)}.")
 
-                        # Arma el DataFrame final con los nombres exactos y columna id incluida
+                        # Arma el DataFrame final con las columnas exactas y Debe/Haber numéricos
                         df_subido = pd.DataFrame({
                             'id': df_raw['id'],
                             'N_comprobante': df_raw['n_comprobante'].fillna('').astype(str).str.strip(),
@@ -23134,14 +23134,23 @@ elif opcion_menu == "📝 Asientos Contables":
                             'plan_de_cuentas': df_raw['plan_de_cuentas'].fillna('').astype(str).str.strip(),
                             'cuenta_contable': df_raw['cuenta_contable'].fillna('').astype(str).str.strip(),
                             'Ref': df_raw['ref'].fillna('').astype(str).str.strip(),
-                            'Debe': df_raw['debe'].apply(limpiar_monto_contable).astype(float),
-                            'Haber': df_raw['haber'].apply(limpiar_monto_contable).astype(float),
+                            'Debe': df_raw['debe'].apply(limpiar_monto_contable),
+                            'Haber': df_raw['haber'].apply(limpiar_monto_contable),
                         })
 
-                        # Filtra filas sin comprobante ni cuenta
+                        # Filtra filas sin comprobante válido
                         df_subido = df_subido[
                             (df_subido['N_comprobante'] != '') & (df_subido['N_comprobante'].str.lower() != 'nan')
                         ].reset_index(drop=True)
+
+                        # Limpieza numérica sin NaN/inf en Debe y Haber
+                        df_subido['Debe'] = pd.to_numeric(df_subido['Debe'], errors='coerce').replace([np.inf, -np.inf], np.nan).fillna(0.0).astype(float)
+                        df_subido['Haber'] = pd.to_numeric(df_subido['Haber'], errors='coerce').replace([np.inf, -np.inf], np.nan).fillna(0.0).astype(float)
+
+                        # Limpieza de id y Fecha para evitar NaN / NaT en MySQL
+                        id_num = pd.to_numeric(df_subido['id'], errors='coerce')
+                        df_subido['id'] = id_num.where(id_num.notna(), None)
+                        df_subido['Fecha'] = df_subido['Fecha'].where(pd.notna(df_subido['Fecha']), None)
 
                         st.write("### ✅ Vista previa del archivo:")
                         st.dataframe(
@@ -23157,32 +23166,29 @@ elif opcion_menu == "📝 Asientos Contables":
                         st.write("### 📊 Auditoría por Comprobante:")
                         todo_cuadrado = True
                         for _, fila in resumen_comprobantes.iterrows():
-                            debe_c = float(fila['Debe'])
-                            haber_c = float(fila['Haber'])
-                            # Si el comprobante cuadra por valor absoluto cuando hay signo invertido, ajústalo aquí según tu regla contable
-                            if abs(abs(debe_c) - abs(haber_c)) >= 0.01:
+                            debe_c = abs(float(fila['Debe']))
+                            haber_c = abs(float(fila['Haber']))
+                            if abs(debe_c - haber_c) >= 0.01:
                                 todo_cuadrado = False
                                 break
 
-                        v_debe = float(df_subido['Debe'].sum())
-                        v_haber = float(df_subido['Haber'].abs().sum())  # toma la magnitud sin restar por el signo menos
-                        diferencia = v_debe + v_haber  # 644194.0 - 644194.0 = 0.0
+                        v_debe = float(df_subido['Debe'].abs().sum())
                         v_haber_real = float(df_subido['Haber'].sum())
-                        v_haber_abs = float(df_subido['Haber'].abs().sum())
-
-                        # Usa v_haber_abs si el signo menos en Excel es solo representación de ajuste/contrapartida
-                        v_haber_validar = v_haber_abs if (v_haber_real < 0 and abs( v_debe - v_haber_abs) < 0.01) else v_haber_real
-                        diferencia = -(v_debe) - v_haber_validar
+                        v_haber = float(df_subido['Haber'].abs().sum())
+                        diferencia = (-v_debe) + v_haber
 
                         st.markdown("---")
                         c1, c2, c3 = st.columns(3)
                         c1.metric("TOTAL GENERAL DEBE", formato_contable(v_debe))
-                        c2.metric("TOTAL GENERAL HABER", formato_contable(v_haber_validar))
+                        c2.metric("TOTAL GENERAL HABER", formato_contable(v_haber))
 
                         if todo_cuadrado and abs(diferencia) < 0.01:
                             c3.success("✅ TODO EL ARCHIVO CUADRA")
                             if st.button("🚀 Confirmar e Importar"):
-                                if cargar_saldos_iniciales_db(df_subido, nombre_db=db_actual):
+                                df_importar = df_subido.copy()
+                                # Asegura que ningún valor faltante quede como NaN/NaT al pasar a MySQL
+                                df_importar = df_importar.where(pd.notna(df_importar), None)
+                                if cargar_saldos_iniciales_db(df_importar, nombre_db=db_actual):
                                     st.session_state[f'exito_guardado_{db_actual}'] = True
                                     st.cache_data.clear()
                                     st.balloons()
