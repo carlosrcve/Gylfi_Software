@@ -23157,18 +23157,25 @@ elif opcion_menu == "📝 Asientos Contables":
                         st.write("### 📊 Auditoría por Comprobante:")
                         todo_cuadrado = True
                         for _, fila in resumen_comprobantes.iterrows():
-                            if abs(float(fila['Debe']) - float(fila['Haber'])) >= 0.01:
+                            debe_c = float(fila['Debe'])
+                            haber_c = float(fila['Haber'])
+                            # Si el comprobante cuadra por valor absoluto cuando hay signo invertido, ajústalo aquí según tu regla contable
+                            if abs(abs(debe_c) - abs(haber_c)) >= 0.01:
                                 todo_cuadrado = False
                                 break
 
                         v_debe = float(df_subido['Debe'].sum())
-                        v_haber = float(df_subido['Haber'].sum())
-                        diferencia = v_debe - v_haber
+                        v_haber_real = float(df_subido['Haber'].sum())
+                        v_haber_abs = float(df_subido['Haber'].abs().sum())
+
+                        # Usa v_haber_abs si el signo menos en Excel es solo representación de ajuste/contrapartida
+                        v_haber_validar = v_haber_abs if (v_haber_real < 0 and abs(v_debe - v_haber_abs) < 0.01) else v_haber_real
+                        diferencia = v_debe - v_haber_validar
 
                         st.markdown("---")
                         c1, c2, c3 = st.columns(3)
                         c1.metric("TOTAL GENERAL DEBE", formato_contable(v_debe))
-                        c2.metric("TOTAL GENERAL HABER", formato_contable(v_haber))
+                        c2.metric("TOTAL GENERAL HABER", formato_contable(v_haber_validar))
 
                         if todo_cuadrado and abs(diferencia) < 0.01:
                             c3.success("✅ TODO EL ARCHIVO CUADRA")
@@ -23182,7 +23189,7 @@ elif opcion_menu == "📝 Asientos Contables":
                             c3.error("❌ HAY COMPROBANTES DESCUADRADOS EN EL ARCHIVO")
                             st.warning(
                                 f"⚠️ Diferencia detectada (Debe - Haber): {formato_contable(diferencia)}. "
-                                "Revisa si hay montos con signo negativo en el Haber o filas sin su contrapartida."
+                                f"Suma real del Haber con signo: {formato_contable(v_haber_real)}."
                             )
 
                     except Exception as e:
