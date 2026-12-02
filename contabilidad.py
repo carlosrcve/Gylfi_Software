@@ -6723,74 +6723,117 @@ def generar_excel_formateado(conn, df, titulo, subtitulo):
             except Exception:
                 pass
 
-@st.cache_data(ttl=300)
+import re
+import pandas as pd
+import streamlit as st
+
+
+def _obtener_cursor_diccionario(conn):
+    # Intenta cursor diccionario compatible con PyMySQL / MySQLdb
+    try:
+        import pymysql.cursors
+        return conn.cursor(pymysql.cursors.DictCursor)
+    except Exception:
+        pass
+
+    # Intenta estilo mysql-connector-python
+    try:
+        return conn.cursor(dictionary=True)
+    except TypeError:
+        return conn.cursor()
+
+
+def _validar_identificador_db(nombre):
+    if not nombre or not isinstance(nombre, str):
+        return None
+    limpio = nombre.strip()
+    if re.fullmatch(r"[A-Za-z0-9_]+", limpio):
+        return limpio
+    return None
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _query_saldos_iniciales(db_segura):
+    conn = conectar_db(db_segura)
+    if not conn:
+        raise ConnectionError("No se pudo establecer conexión con la base de datos.")
+
+    cursor = None
+    try:
+        if hasattr(conn, "ping"):
+            try:
+                conn.ping(reconnect=True)
+            except TypeError:
+                conn.ping()
+
+        cursor = _obtener_cursor_diccionario(conn)
+        query = f"SELECT * FROM `{db_segura}`.saldos_iniciales ORDER BY id ASC"
+        cursor.execute(query)
+        filas = cursor.fetchall()
+
+        if not filas:
+            return pd.DataFrame()
+
+        # Si el cursor devolvió tuplas en vez de dicts, usa cursor.description
+        if isinstance(filas[0], (tuple, list)):
+            cols = [col[0] for col in cursor.description] if cursor.description else []
+            return pd.DataFrame(filas, columns=cols)
+
+        return pd.DataFrame(filas)
+    finally:
+        if cursor is not None:
+            try:
+                cursor.close()
+            except Exception:
+                pass
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 def consultar_saldos_iniciales_db(db_nombre):
     """
-    Consulta los saldos iniciales de la empresa activa con control central de sesión.
+    Consulta los saldos iniciales de la empresa activa validando sesión y registrando auditoría.
     """
-    if not db_nombre:
+    db_segura = _validar_identificador_db(db_nombre)
+    if not db_segura:
         return pd.DataFrame()
 
-    # Control central: Asegurar que la base de datos consultada coincida con la activa en la sesión si está definida
-    db_actual = st.session_state.get('DB_ACTUAL')
-    if db_actual and db_nombre != db_actual:
-        st.warning(f"⚠️ Advertencia de seguridad: Intentando consultar saldos de '{db_nombre}' cuando la sesión activa es '{db_actual}'.")
+    db_actual = st.session_state.get("DB_ACTUAL")
+    if db_actual and db_segura != db_actual:
+        st.warning(
+            f"⚠️ Advertencia de seguridad: Intentando consultar saldos de '{db_segura}' "
+            f"cuando la sesión activa es '{db_actual}'."
+        )
 
-    # 1. Intentamos conectar
-    conn = conectar_db(db_nombre)
-    
-    # Validación segura compatible con diferentes conectores (PyMySQL, mysql-connector, etc.)
-    conexion_valida = False
-    if conn:
-        try:
-            if hasattr(conn, "is_connected") and conn.is_connected():
-                conexion_valida = True
-            else:
-                # Si no tiene is_connected, intentamos un ping o asumimos activa si abrió correctamente
-                if hasattr(conn, "ping"):
-                    conn.ping(reconnect=True)
-                conexion_valida = True
-        except Exception:
-            conexion_valida = False
+    try:
+        df = _query_saldos_iniciales(db_segura)
 
-    if conexion_valida:
-        cursor = None
-        try:
-            # 2. Registramos el log de forma centralizada
-            usuario = st.session_state.get('usuario', 'Desconocido')
-            cliente = st.session_state.get('cliente_id', 'Desconocido')
-            registrar_log_automatico(
-                conn, 
-                "CONSULTA_SALDOS_INICIALES", 
-                f"Usuario {usuario} consultó saldos iniciales para el cliente {cliente} en la base de datos {db_nombre}"
-            )
-            
-            cursor = conn.cursor(dictionary=True)
-            query = f"SELECT * FROM `{db_nombre}`.saldos_iniciales ORDER BY id ASC"
-            cursor.execute(query)
-            
-            resultados = cursor.fetchall()
-            return pd.DataFrame(resultados) if resultados else pd.DataFrame()
-                
-        except Exception as e:
-            st.error(f"❌ Error en la consulta de saldos en {db_nombre}: {e}")
-            return pd.DataFrame()
-        finally:
-            if cursor:
+        # Registra el log fuera del caché para no depender del cache hit
+        conn_log = conectar_db(db_segura)
+        if conn_log:
+            try:
+                usuario = st.session_state.get("usuario", "Desconocido")
+                cliente = st.session_state.get("cliente_id", "Desconocido")
+                registrar_log_automatico(
+                    conn_log,
+                    "CONSULTA_SALDOS_INICIALES",
+                    f"Usuario {usuario} consultó saldos iniciales para el cliente {cliente} "
+                    f"en la base de datos {db_segura}",
+                )
+            finally:
                 try:
-                    cursor.close()
+                    conn_log.close()
                 except Exception:
                     pass
-            if conn:
-                try:
-                    if hasattr(conn, "ping"):
-                        conn.ping(reconnect=True)
-                except Exception:
-                    pass
-    else:
-        st.error("❌ No se pudo establecer conexión con la base de datos.")
+
+        return df
+
+    except Exception as e:
+        st.error(f"❌ Error en la consulta de saldos en {db_segura}: {e}")
         return pd.DataFrame()
-
 def consultar_tabla_db(conn, nombre_tabla, limite=None):
     # 1. Validar nombre de tabla para evitar inyección SQL
     if not re.match(r"^[a-zA-Z0-9_]+$", str(nombre_tabla)):
