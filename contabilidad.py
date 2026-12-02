@@ -23172,22 +23172,22 @@ elif opcion_menu == "📝 Asientos Contables":
                                 todo_cuadrado = False
                                 break
 
-                        v_debe = float(df_subido['Debe'].abs().sum())
+                        v_debe = float(df_subido['Debe'].sum())
                         v_haber_real = float(df_subido['Haber'].sum())
-                        v_haber = float(df_subido['Haber'].abs().sum())
-                        diferencia = (v_debe) + v_haber
+
+                        # Compara Debe contra el valor absoluto de la suma real del Haber
+                        v_haber_comp = abs(v_haber_real)
+                        diferencia = v_debe - v_haber_comp
 
                         st.markdown("---")
                         c1, c2, c3 = st.columns(3)
                         c1.metric("TOTAL GENERAL DEBE", formato_contable(v_debe))
-                        c2.metric("TOTAL GENERAL HABER", formato_contable(v_haber))
+                        c2.metric("TOTAL GENERAL HABER", formato_contable(v_haber_comp))
 
                         if todo_cuadrado and abs(diferencia) < 0.01:
                             c3.success("✅ TODO EL ARCHIVO CUADRA")
                             if st.button("🚀 Confirmar e Importar"):
-                                df_importar = df_subido.copy()
-                                # Asegura que ningún valor faltante quede como NaN/NaT al pasar a MySQL
-                                df_importar = df_importar.where(pd.notna(df_importar), None)
+                                df_importar = df_subido.where(pd.notna(df_subido), None)
                                 if cargar_saldos_iniciales_db(df_importar, nombre_db=db_actual):
                                     st.session_state[f'exito_guardado_{db_actual}'] = True
                                     st.cache_data.clear()
@@ -23196,8 +23196,8 @@ elif opcion_menu == "📝 Asientos Contables":
                         else:
                             c3.error("❌ HAY COMPROBANTES DESCUADRADOS EN EL ARCHIVO")
                             st.warning(
-                                f"⚠️ Diferencia detectada (Debe - Haber): {formato_contable(diferencia)}. "
-                                f"Suma real del Haber con signo: {formato_contable(v_haber_real)}."
+                                f"⚠️ Diferencia (Debe - |Haber|): {formato_contable(diferencia)} | "
+                                f"Haber con signo real: {formato_contable(v_haber_real)}."
                             )
 
                     except Exception as e:
