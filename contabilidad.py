@@ -23163,13 +23163,14 @@ elif opcion_menu == "📝 Asientos Contables":
 
                         v_debe = float(df_subido['Debe'].sum())
                         v_haber = float(df_subido['Haber'].sum())
+                        diferencia = v_debe - v_haber
 
                         st.markdown("---")
                         c1, c2, c3 = st.columns(3)
                         c1.metric("TOTAL GENERAL DEBE", formato_contable(v_debe))
                         c2.metric("TOTAL GENERAL HABER", formato_contable(v_haber))
 
-                        if todo_cuadrado and abs(v_debe - v_haber) < 0.01:
+                        if todo_cuadrado and abs(diferencia) < 0.01:
                             c3.success("✅ TODO EL ARCHIVO CUADRA")
                             if st.button("🚀 Confirmar e Importar"):
                                 if cargar_saldos_iniciales_db(df_subido, nombre_db=db_actual):
@@ -23179,7 +23180,10 @@ elif opcion_menu == "📝 Asientos Contables":
                                     st.rerun()
                         else:
                             c3.error("❌ HAY COMPROBANTES DESCUADRADOS EN EL ARCHIVO")
-                            st.warning("⚠️ Revisa las filas del comprobante en tu Excel, ya que tienen montos en el Debe pero les falta su contrapartida en el Haber.")
+                            st.warning(
+                                f"⚠️ Diferencia detectada (Debe - Haber): {formato_contable(diferencia)}. "
+                                "Revisa si hay montos con signo negativo en el Haber o filas sin su contrapartida."
+                            )
 
                     except Exception as e:
                         st.error(f"Error crítico: {e}")
