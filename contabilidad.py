@@ -23175,7 +23175,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         v_debe = float(df_subido['Debe'].abs().sum())
                         v_haber_real = float(df_subido['Haber'].sum())
                         v_haber = float(df_subido['Haber'].abs().sum())
-                        diferencia = -(v_debe) + v_haber
+                        diferencia = (v_debe) + v_haber
 
                         st.markdown("---")
                         c1, c2, c3 = st.columns(3)
