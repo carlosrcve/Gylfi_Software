@@ -4810,8 +4810,7 @@ def obtener_lista_proveedores():
         return ["Error al cargar proveedores"]
 
 
-# Configura tu clave (asegúrate de que tu api_key esté configurada correctamente)
-genai.configure(api_key="AQ.Ab8RN6KEpVYjcWJ4XLcEBNSK1ASqvBcnsuJkon-tb0fhLsVMLA")
+
 
 def convertir_pdf_a_imagen_bytes(pdf_file_obj):
     """Convierte la primera página de un PDF subido en Streamlit a bytes de imagen JPEG optimizada para velocidad"""
@@ -4833,13 +4832,141 @@ def convertir_pdf_a_imagen_bytes(pdf_file_obj):
         return None
 
 
+import json
+import os
+import google.generativeai as genai
+import streamlit as st
+
+
+def _obtener_api_key():
+    if "GEMINI_API_KEY" in st.secrets:
+        return st.secrets["GEMINI_API_KEY"]
+    return os.getenv("GEMINI_API_KEY")
+
+
 def obtener_modelo_valido():
-    """Instancia directamente el modelo actual y oficial de Gemini para el procesamiento OCR."""
+    """Instancia el modelo de Gemini para procesamiento OCR."""
+    api_key = _obtener_api_key()
+    if not api_key:
+        st.error("Falta configurar GEMINI_API_KEY en st.secrets o variables de entorno.")
+        return None
+
     try:
-        # Apuntamos directamente al modelo oficial requerido por la API
-        return genai.GenerativeModel('gemini-3.8-flash')
+        genai.configure(api_key=api_key)
+        # Verifica el nombre exacto del modelo habilitado en tu proyecto/SDK
+        return genai.GenerativeModel("gemini-3.8-flash")
     except Exception as e:
-        st.error(f"❌ Error al inicializar el modelo de IA: {e}")
+        st.error(f"Error al inicializar el modelo de IA: {e}")
+        return None
+
+
+def _a_float_seguro(valor):
+    if valor is None:
+        return 0.0
+    if isinstance(valor, (int, float)):
+        return float(valor)
+    texto = str(valor).strip().replace(" ", "")
+    if not texto:
+        return 0.0
+    # Si tiene coma decimal y punto de miles (ej. 1.250,50)
+    if "," in texto and "." in texto:
+        if texto.rfind(",") > texto.rfind("."):
+            texto = texto.replace(".", "").replace(",", ".")
+        else:
+            texto = texto.replace(",", "")
+    elif "," in texto:
+        texto = texto.replace(",", ".")
+    try:
+        return float(texto)
+    except ValueError:
+        return 0.0
+
+
+def extraer_datos_factura(archivo):
+    model = obtener_modelo_valido()
+    if not model:
+        return None
+
+    try:
+        if archivo.type == "application/pdf":
+            img_data = convertir_pdf_a_imagen_bytes(archivo)
+            if not img_data:
+                st.error("No se pudo convertir el PDF a imagen.")
+                return None
+            tipo_mime = "image/jpeg"
+        else:
+            archivo.seek(0)
+            img_data = archivo.read()
+            tipo_mime = archivo.type if archivo.type else "image/jpeg"
+
+        prompt_instrucciones = """
+Eres un asistente contable experto en OCR fiscal en Venezuela (normativa SENIAT).
+Analiza el documento y devuelve SOLO un JSON puro (sin markdown ni texto extra) con estas claves:
+{
+  "fecha_operacion": "YYYY-MM-DD",
+  "tipo_documento": "01",
+  "n_factura": "",
+  "n_control": "",
+  "nota_credito": null,
+  "nota_debito": null,
+  "n_factura_afectada": null,
+  "proveedor": "",
+  "rif": "",
+  "tipo_transaccion": "01",
+  "total_compras": 0.0,
+  "importe_exento": 0.0,
+  "base_imponible": 0.0,
+  "iva_porcentaje": 0.0,
+  "iva_monto": 0.0
+}
+
+Reglas:
+- 'tipo_documento': '01' factura, '02' nota de débito, '03' nota de crédito.
+- 'n_factura': número de factura o del documento de ajuste (ej. "00000720").
+- 'n_control': formato "00-XXXXXX" si existe.
+- 'nota_credito' / 'nota_debito': número si aplica, sino null.
+- 'n_factura_afectada': número de factura afectada si es nota de crédito/débito, sino null.
+- 'proveedor': razón social completa en mayúsculas.
+- 'rif': sin guiones ni espacios (ej. "J317227719").
+- 'tipo_transaccion': "01" por defecto.
+"""
+
+        response = model.generate_content([
+            prompt_instrucciones,
+            {"mime_type": tipo_mime, "data": img_data},
+        ])
+
+        texto_respuesta = getattr(response, "text", "") or ""
+        texto_limpio = texto_respuesta.replace("```json", "").replace("```", "").strip()
+        start = texto_limpio.find("{")
+        end = texto_limpio.rfind("}") + 1
+
+        if start == -1 or end <= start:
+            st.error("La respuesta del modelo no contenía un JSON válido.")
+            return None
+
+        datos = json.loads(texto_limpio[start:end])
+
+        datos["proveedor"] = str(datos.get("proveedor") or "VARIOS").strip().upper()
+        datos["rif"] = str(datos.get("rif") or "").replace("-", "").replace(" ", "").strip().upper()
+        datos["n_factura"] = str(datos.get("n_factura") or "").strip().upper()
+        datos["n_control"] = str(datos.get("n_control") or "").strip().upper()
+        datos["tipo_transaccion"] = str(datos.get("tipo_transaccion") or "01").strip()
+
+        for campo_extra in ["nota_credito", "nota_debito", "n_factura_afectada"]:
+            val = datos.get(campo_extra)
+            if val is not None and str(val).strip().lower() not in ["", "none", "nan", "nat", "null"]:
+                datos[campo_extra] = str(val).strip().upper()
+            else:
+                datos[campo_extra] = None
+
+        for campo in ["total_compras", "importe_exento", "base_imponible", "iva_porcentaje", "iva_monto"]:
+            datos[campo] = _a_float_seguro(datos.get(campo))
+
+        return datos
+
+    except Exception as e:
+        st.error(f"Error procesando con el modelo de IA: {e}")
         return None
 
 
@@ -5011,102 +5138,7 @@ def extraer_texto_pdf(uploaded_file):
         return ""
 
 
-def extraer_datos_factura(archivo):
-    model = obtener_modelo_valido()
-    if not model:
-        st.error("No se encontró ningún modelo compatible en tu cuenta.")
-        return None
-        
-    try:
-        if archivo.type == "application/pdf":
-            img_data = convertir_pdf_a_imagen_bytes(archivo)
-            if not img_data:
-                st.error("No se pudo convertir el PDF a imagen.")
-                return None
-            tipo_mime = "image/jpeg"
-        else:
-            archivo.seek(0)
-            img_data = archivo.read()
-            tipo_mime = archivo.type if archivo.type else "image/jpeg"
 
-        prompt_instrucciones = """
-            Eres un asistente contable experto en OCR fiscal en Venezuela (normativa SENIAT). 
-            Tu tarea es analizar el documento escaneado y extraer la información adaptada estrictamente al orden y esquema de la tabla de MySQL.
-
-            REGLAS DE EXTRACCIÓN:
-            1. 'fecha_operacion': Fecha de emisión del documento en formato YYYY-MM-DD.
-            2. 'tipo_documento': Devuelve '01' si es factura, '03' si es Nota de Crédito, o '02' si es Nota de Débito.
-            3. 'n_factura': 
-               - Si es factura, extrae el número de factura.
-               - Si es Nota de Crédito o Débito, extrae el número propio del documento de ajuste (ej. "00000720").
-            4. 'n_control': Busca la etiqueta "N° de Control" o formato "00-XXXXXX" (ej. "00-026357").
-            5. 'nota_credito': Si es Nota de Crédito, coloca su número de documento. De lo contrario, null.
-            6. 'nota_debito': Si es Nota de Débito, coloca su número de documento. De lo contrario, null.
-            7. 'n_factura_afectada': 
-               - Si es Nota de Crédito o Débito, extrae el número de la Factura Afectada (ej. "00008274"). 
-               - Si es una factura normal, déjalo en null.
-            8. 'proveedor': Extrae la **Razón Social completa** del emisor o proveedor (ej. "INVERSIONES COMERCIALES C.A.").
-            9. 'rif': RIF del emisor sin guiones ni espacios (ej. J317227719).
-            10. 'tipo_transaccion': Devuelve por defecto '01'.
-            11. Montos: Extrae 'total_compras', 'importe_exento', 'base_imponible', 'iva_porcentaje' e 'iva_monto' expresados numéricamente.
-            12. Devuelve SOLO un JSON puro sin markdown extra.
-
-            Formato requerido estrictamente en JSON (orden exacto de la BD):
-            {
-                "fecha_operacion": "YYYY-MM-DD",
-                "tipo_documento": "string",
-                "n_factura": "string",
-                "n_control": "string",
-                "nota_credito": "string",
-                "nota_debito": "string",
-                "n_factura_afectada": "string",
-                "proveedor": "string",
-                "rif": "string",
-                "tipo_transaccion": "string",
-                "total_compras": float,
-                "importe_exento": float,
-                "base_imponible": float,
-                "iva_porcentaje": float,
-                "iva_monto": float
-            }
-        """
-        
-        response = model.generate_content([
-            prompt_instrucciones,
-            {"mime_type": tipo_mime, "data": img_data}
-        ])
-        
-        texto_limpio = response.text.replace('```json', '').replace('```', '').strip()
-        start = texto_limpio.find('{')
-        end = texto_limpio.rfind('}') + 1
-        texto_limpio = texto_limpio[start:end]
-        
-        datos = json.loads(texto_limpio)
-        
-        # Limpieza y blindaje de datos extraídos
-        datos['proveedor'] = str(datos.get('proveedor', 'VARIOS')).strip().upper()
-        datos['rif'] = str(datos.get('rif', '')).replace('-', '').replace(' ', '').strip().upper()
-        datos['n_factura'] = str(datos.get('n_factura', '')).strip().upper()
-        datos['n_control'] = str(datos.get('n_control', '')).strip().upper()
-        datos['tipo_transaccion'] = str(datos.get('tipo_transaccion', '01')).strip()
-        
-        for campo_extra in ['nota_credito', 'nota_debito', 'n_factura_afectada']:
-            if datos.get(campo_extra) and str(datos[campo_extra]).lower() not in ['none', 'nan', '', 'null']:
-                datos[campo_extra] = str(datos[campo_extra]).strip().upper()
-            else:
-                datos[campo_extra] = None
-                
-        for campo in ['total_compras', 'importe_exento', 'base_imponible', 'iva_porcentaje', 'iva_monto']:
-            try:
-                datos[campo] = float(datos[campo])
-            except:
-                datos[campo] = 0.0
-        
-        return datos
-        
-    except Exception as e:
-        st.error(f"Error procesando con el modelo de IA: {e}")
-        return None
 
 
 def generar_comprobante_pdf(datos, conn):
