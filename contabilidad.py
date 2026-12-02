@@ -23098,43 +23098,50 @@ elif opcion_menu == "📝 Asientos Contables":
 
                 if archivo_excel:
                     try:
-                        df_subido = pd.read_excel(archivo_excel, header=None, skiprows=1, dtype=object)
+                        df_raw = pd.read_excel(archivo_excel, dtype=object)
 
-                        # 1. Quita columnas completamente vacías y filas completamente vacías
-                        df_subido = df_subido.dropna(axis=1, how='all').dropna(how='all').reset_index(drop=True)
+                        # Normaliza nombres de columnas en minúsculas sin espacios
+                        df_raw.columns = [str(c).strip().lower() for c in df_raw.columns]
 
-                        # 2. Si hay 9 columnas con 'id', quita la primera (columna id) antes de renombrar
-                        nombres_8 = [
-                            'N_comprobante', 'Descripcion', 'Fecha',
-                            'plan_de_cuentas', 'cuenta_contable', 'Ref', 'Debe', 'Haber'
+                        # Elimina filas completamente vacías
+                        df_raw = df_raw.dropna(how='all').reset_index(drop=True)
+
+                        # Si el Excel no trajo encabezados reconocibles (ej. Unnamed: 0), lee con skiprows=1 y 9 columnas
+                        columnas_esperadas = [
+                            'id', 'n_comprobante', 'descripcion', 'fecha',
+                            'plan_de_cuentas', 'cuenta_contable', 'ref', 'debe', 'haber'
                         ]
-                        if len(df_subido.columns) == 9:
-                            df_subido = df_subido.iloc[:, 1:].copy()
-                            df_subido.columns = nombres_8
-                        elif len(df_subido.columns) == 8:
-                            df_subido.columns = nombres_8
-                        elif len(df_subido.columns) > 9:
-                            # Si trae 'id' + columnas extra, quita 'id' (índice 0) y toma las 8 siguientes
-                            df_subido = df_subido.iloc[:, 1:9].copy()
-                            df_subido.columns = nombres_8
-                        else:
-                            raise ValueError(
-                                f"El archivo tiene {len(df_subido.columns)} columnas con datos; se esperaban al menos 8."
-                            )
+                        if not set(columnas_esperadas).issubset(set(df_raw.columns)):
+                            df_tmp = pd.read_excel(archivo_excel, header=None, skiprows=1, dtype=object)
+                            df_tmp = df_tmp.dropna(how='all').reset_index(drop=True)
+                            # Toma las primeras 9 columnas útiles si hay más
+                            if len(df_tmp.columns) >= 9:
+                                df_tmp = df_tmp.iloc[:, :9].copy()
+                                df_tmp.columns = columnas_esperadas
+                                # Si la fila 0 repite el encabezado, la quita
+                                if str(df_tmp.iloc[0, 1]).strip().lower() == 'n_comprobante':
+                                    df_tmp = df_tmp.iloc[1:].reset_index(drop=True)
+                                df_raw = df_tmp
+                            else:
+                                raise ValueError(f"Se esperaban 9 columnas y se encontraron {len(df_tmp.columns)}.")
 
-                        # 3. Si la primera fila repite encabezados, la elimina
-                        if not df_subido.empty and str(df_subido.iloc[0, 0]).strip().lower() in ['n_comprobante', 'nan', 'none']:
-                            df_subido = df_subido.iloc[1:].reset_index(drop=True)
+                        # Arma el DataFrame final con los nombres exactos y columna id incluida
+                        df_subido = pd.DataFrame({
+                            'id': df_raw['id'],
+                            'N_comprobante': df_raw['n_comprobante'].fillna('').astype(str).str.strip(),
+                            'Descripcion': df_raw['descripcion'].fillna('').astype(str).str.strip(),
+                            'Fecha': pd.to_datetime(df_raw['fecha'], errors='coerce').dt.date,
+                            'plan_de_cuentas': df_raw['plan_de_cuentas'].fillna('').astype(str).str.strip(),
+                            'cuenta_contable': df_raw['cuenta_contable'].fillna('').astype(str).str.strip(),
+                            'Ref': df_raw['ref'].fillna('').astype(str).str.strip(),
+                            'Debe': df_raw['debe'].apply(limpiar_monto_contable).astype(float),
+                            'Haber': df_raw['haber'].apply(limpiar_monto_contable).astype(float),
+                        })
 
-                        # 4. Limpieza de tipos y montos numéricos directamente en Debe y Haber
-                        df_subido['Descripcion'] = df_subido['Descripcion'].fillna('').astype(str).str.strip()
-                        df_subido['Fecha'] = pd.to_datetime(df_subido['Fecha'], errors='coerce').dt.date
-                        df_subido['plan_de_cuentas'] = df_subido['plan_de_cuentas'].fillna('').astype(str).str.strip()
-                        df_subido['cuenta_contable'] = df_subido['cuenta_contable'].fillna('').astype(str).str.strip()
-                        df_subido['Ref'] = df_subido['Ref'].fillna('').astype(str).str.strip()
-
-                        df_subido['Debe'] = df_subido['Debe'].apply(limpiar_monto_contable).astype(float)
-                        df_subido['Haber'] = df_subido['Haber'].apply(limpiar_monto_contable).astype(float)
+                        # Filtra filas sin comprobante ni cuenta
+                        df_subido = df_subido[
+                            (df_subido['N_comprobante'] != '') & (df_subido['N_comprobante'].str.lower() != 'nan')
+                        ].reset_index(drop=True)
 
                         st.write("### ✅ Vista previa del archivo:")
                         st.dataframe(
