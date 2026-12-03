@@ -23875,135 +23875,171 @@ elif opcion_menu == "📝 Asientos Contables":
                                 except Exception as e:
                                     st.error(f"❌ Error al eliminar el comprobante: {e}")
 
-    elif sub_opcion == "Consultar Cierre Contable":
-        st.subheader("🔒 Gestión de Asientos de Cierre")
-        st.markdown("Genera y consulta los asientos de cierre contable **mensuales** (regularización de cuentas de resultados) y el **cierre anual** (determinación de la utilidad neta y traslado al patrimonio).")
+    with pestanas_cierre[0]:
+        st.markdown("#### Asiento de Cierre")
 
-        # 1. SEGURIDAD Y CONTEXTO
-        db_actual = st.session_state.get('DB_ACTUAL')
-        cliente_id = st.session_state.get('cliente_id')
-        rol = st.session_state.get('rol')
+        def construir_frame_cierre(
+            df_bal: pd.DataFrame,
+            df_plan: pd.DataFrame,
+            comprobante_cierre: str,
+            fecha_cierre: date,
+            codigo_resultado: str,
+            nombre_resultado: str,
+            prefijos_ingresos: tuple[str, ...] = ("4",),
+            prefijos_costos_gastos: tuple[str, ...] = ("5", "6"),
+            referencia_cierre: str = "CIERRE-ANUAL",
+        ) -> tuple[pd.DataFrame, float]:
+            bal = df_bal.copy()
+            bal["codigo"] = bal["codigo"].astype(str).str.strip()
+            bal = bal[bal["codigo"] != "Σ"].copy()
 
-        if not db_actual:
-            st.error("No se ha seleccionado una base de datos de empresa.")
-            st.stop()
+            plan = df_plan.copy()
+            plan["codigo"] = plan["codigo"].astype(str).str.strip()
+            codigos_detalle = set(
+                plan.loc[plan["tipo"].astype(str).str.strip().str.lower() == "detalle", "codigo"]
+            )
+            bal = bal[bal["codigo"].isin(codigos_detalle)].copy()
+            bal["Saldo Final"] = pd.to_numeric(bal["Saldo Final"], errors="coerce").fillna(0.0)
 
-        pestanas_cierre = st.tabs(["Asiento de Cierre"])
+            filas = []
+            total_debe_cierre = 0.0
+            total_haber_cierre = 0.0
 
-        with pestanas_cierre[0]:
-            st.markdown("#### Asiento de Cierre")
+            ingresos = bal[bal["codigo"].str.startswith(prefijos_ingresos)]
+            for _, row in ingresos.iterrows():
+                saldo = round(float(row["Saldo Final"]), 4)
+                if abs(saldo) < 0.0001:
+                    continue
+                debe_val = abs(saldo) if saldo < 0 else 0.0
+                haber_val = saldo if saldo > 0 else 0.0
 
-            def construir_frame_cierre(
-                df_bal: pd.DataFrame,
-                df_plan: pd.DataFrame,
-                comprobante_cierre: str,
-                fecha_cierre: date,
-                codigo_resultado: str,
-                nombre_resultado: str,
-                prefijos_ingresos: tuple[str, ...] = ("4",),
-                prefijos_costos_gastos: tuple[str, ...] = ("5", "6"),
-                referencia_cierre: str = "CIERRE-ANUAL",
-            ) -> tuple[pd.DataFrame, float]:
-                """
-                Construye el DataFrame de cierre anual a partir de la salida de generar_balance_profesional.
-                - Cierra cuentas Detalle de Ingresos por el DEBE.
-                - Cierra cuentas Detalle de Costos/Gastos por el HABER.
-                - Calcula la Utilidad/Pérdida neta y agrega la contrapartida en codigo_resultado.
-                Retorna: (df_cierre con columnas de asientos_contables, utilidad_neta)
-                """
-                bal = df_bal.copy()
-                bal["codigo"] = bal["codigo"].astype(str).str.strip()
-                bal = bal[bal["codigo"] != "Σ"].copy()
+                total_debe_cierre += debe_val
+                total_haber_cierre += haber_val
+                filas.append({
+                    "n_comprobante": comprobante_cierre,
+                    "descripcion": f"Cierre de ingresos - {row['nombre']}",
+                    "fecha": fecha_cierre,
+                    "plan_cuentas": row["codigo"],
+                    "cuenta_contable": row["nombre"],
+                    "referencia": referencia_cierre,
+                    "debe": round(debe_val, 4),
+                    "haber": round(haber_val, 4),
+                    "bloqueado": 1,
+                })
 
-                # Filtrar solo cuentas imputables ('Detalle') usando plan_cuentas
-                plan = df_plan.copy()
-                plan["codigo"] = plan["codigo"].astype(str).str.strip()
-                codigos_detalle = set(
-                    plan.loc[plan["tipo"].astype(str).str.strip().str.lower() == "detalle", "codigo"]
+            costos_gastos = bal[bal["codigo"].str.startswith(prefijos_costos_gastos)]
+            for _, row in costos_gastos.iterrows():
+                saldo = round(float(row["Saldo Final"]), 4)
+                if abs(saldo) < 0.0001:
+                    continue
+                haber_val = saldo if saldo > 0 else 0.0
+                debe_val = abs(saldo) if saldo < 0 else 0.0
+
+                total_debe_cierre += debe_val
+                total_haber_cierre += haber_val
+                filas.append({
+                    "n_comprobante": comprobante_cierre,
+                    "descripcion": f"Cierre de costos/gastos - {row['nombre']}",
+                    "fecha": fecha_cierre,
+                    "plan_cuentas": row["codigo"],
+                    "cuenta_contable": row["nombre"],
+                    "referencia": referencia_cierre,
+                    "debe": round(debe_val, 4),
+                    "haber": round(haber_val, 4),
+                    "bloqueado": 1,
+                })
+
+            utilidad_neta = round(total_debe_cierre - total_haber_cierre, 4)
+
+            if abs(utilidad_neta) >= 0.0001:
+                if utilidad_neta > 0:
+                    debe_res, haber_res = 0.0, utilidad_neta
+                    desc_res = f"Utilidad neta del ejercicio - {nombre_resultado}"
+                else:
+                    debe_res, haber_res = abs(utilidad_neta), 0.0
+                    desc_res = f"Pérdida neta del ejercicio - {nombre_resultado}"
+
+                filas.append({
+                    "n_comprobante": comprobante_cierre,
+                    "descripcion": desc_res,
+                    "fecha": fecha_cierre,
+                    "plan_cuentas": codigo_resultado,
+                    "cuenta_contable": nombre_resultado,
+                    "referencia": referencia_cierre,
+                    "debe": round(debe_res, 4),
+                    "haber": round(haber_res, 4),
+                    "bloqueado": 1,
+                })
+
+            columnas_asientos = [
+                "n_comprobante", "descripcion", "fecha", "plan_cuentas",
+                "cuenta_contable", "referencia", "debe", "haber", "bloqueado"
+            ]
+            return pd.DataFrame(filas, columns=columnas_asientos), utilidad_neta
+
+        # --- CARGA DE BALANCE Y PLAN DE CUENTAS ---
+        sucursal = st.session_state.get('SUCURSAL_SELECCIONADA', 'Todas')
+        f_inicio_global = st.session_state.get('f_inicio_global', datetime.now().date())
+        f_fin_global = st.session_state.get('f_fin_global', datetime.now().date())
+
+        c1, c2, c3, c4 = st.columns(4)
+        f_desde_cierre = c1.date_input("Desde", value=f_inicio_global, key="cierre_tab_desde")
+        f_hasta_cierre = c2.date_input("Hasta", value=f_fin_global, key="cierre_tab_hasta")
+        n_comp_cierre = c3.text_input("Nº Comprobante", value=f"CIE-{f_hasta_cierre.year}", key="cierre_tab_comp")
+        cod_res_cierre = c4.text_input("Cuenta Resultado (Código)", value="3.1.3.01.001", key="cierre_tab_cod_res")
+
+        conn_tmp = conectar_db(db_actual)
+        df_plan_tmp = pd.DataFrame()
+        if conn_tmp:
+            try:
+                df_plan_tmp = pd.read_sql(
+                    f"SELECT id, codigo, nombre, nivel, tipo, padre FROM `{db_actual}`.plan_cuentas ORDER BY codigo",
+                    conn_tmp
                 )
-                bal = bal[bal["codigo"].isin(codigos_detalle)].copy()
-                bal["Saldo Final"] = pd.to_numeric(bal["Saldo Final"], errors="coerce").fillna(0.0)
+            finally:
+                conn_tmp.close()
 
-                filas = []
-                total_debe_cierre = 0.0
-                total_haber_cierre = 0.0
+        df_bal_tmp = generar_balance_profesional(
+            db_actual,
+            f_desde_cierre.strftime("%Y-%m-%d"),
+            f_hasta_cierre.strftime("%Y-%m-%d"),
+            sucursal
+        )
 
-                # 1. Cierre de INGRESOS -> se llevan al DEBE
-                ingresos = bal[bal["codigo"].str.startswith(prefijos_ingresos)]
-                for _, row in ingresos.iterrows():
-                    saldo = round(float(row["Saldo Final"]), 4)
-                    if abs(saldo) < 0.0001:
-                        continue
-                    # Saldo acreedor (< 0) se cierra en el DEBE; si hubiera saldo deudor (> 0), va al HABER
-                    debe_val = abs(saldo) if saldo < 0 else 0.0
-                    haber_val = saldo if saldo > 0 else 0.0
+        # Renombrar columnas si vienen con alias en español
+        renombres_tmp = {}
+        if not df_bal_tmp.empty:
+            if 'Código' in df_bal_tmp.columns: renombres_tmp['Código'] = 'codigo'
+            if 'Plan' in df_bal_tmp.columns: renombres_tmp['Plan'] = 'nombre'
+            if 'plan_cuentas' in df_bal_tmp.columns: renombres_tmp['plan_cuentas'] = 'nombre'
+            if renombres_tmp:
+                df_bal_tmp = df_bal_tmp.rename(columns=renombres_tmp)
 
-                    total_debe_cierre += debe_val
-                    total_haber_cierre += haber_val
-                    filas.append({
-                        "n_comprobante": comprobante_cierre,
-                        "descripcion": f"Cierre de ingresos - {row['nombre']}",
-                        "fecha": fecha_cierre,
-                        "plan_cuentas": row["codigo"],
-                        "cuenta_contable": row["nombre"],
-                        "referencia": referencia_cierre,
-                        "debe": round(debe_val, 4),
-                        "haber": round(haber_val, 4),
-                        "bloqueado": 1,
-                    })
+        if df_bal_tmp is None or df_bal_tmp.empty or df_plan_tmp.empty:
+            st.info("ℹ️ No hay datos de balance o plan de cuentas para generar el asiento de cierre.")
+        else:
+            # Buscar el nombre de la cuenta de resultado en plan_cuentas
+            match_res = df_plan_tmp[df_plan_tmp["codigo"].astype(str).str.strip() == cod_res_cierre.strip()]
+            nom_res_cierre = match_res.iloc[0]["nombre"] if not match_res.empty else "Resultado del Ejercicio"
 
-                # 2. Cierre de COSTOS Y GASTOS -> se llevan al HABER
-                costos_gastos = bal[bal["codigo"].str.startswith(prefijos_costos_gastos)]
-                for _, row in costos_gastos.iterrows():
-                    saldo = round(float(row["Saldo Final"]), 4)
-                    if abs(saldo) < 0.0001:
-                        continue
-                    # Saldo deudor (> 0) se cierra en el HABER; si hubiera saldo acreedor (< 0), va al DEBE
-                    haber_val = saldo if saldo > 0 else 0.0
-                    debe_val = abs(saldo) if saldo < 0 else 0.0
+            df_cierre, utilidad_neta = construir_frame_cierre(
+                df_bal=df_bal_tmp,
+                df_plan=df_plan_tmp,
+                comprobante_cierre=n_comp_cierre.strip(),
+                fecha_cierre=f_hasta_cierre,
+                codigo_resultado=cod_res_cierre.strip(),
+                nombre_resultado=nom_res_cierre,
+            )
 
-                    total_debe_cierre += debe_val
-                    total_haber_cierre += haber_val
-                    filas.append({
-                        "n_comprobante": comprobante_cierre,
-                        "descripcion": f"Cierre de costos/gastos - {row['nombre']}",
-                        "fecha": fecha_cierre,
-                        "plan_cuentas": row["codigo"],
-                        "cuenta_contable": row["nombre"],
-                        "referencia": referencia_cierre,
-                        "debe": round(debe_val, 4),
-                        "haber": round(haber_val, 4),
-                        "bloqueado": 1,
-                    })
+            st.dataframe(df_cierre, use_container_width=True, hide_index=True)
 
-                # 3. Diferencia = Utilidad Neta (si > 0) o Pérdida Neta (si < 0)
-                utilidad_neta = round(total_debe_cierre - total_haber_cierre, 4)
-
-                if abs(utilidad_neta) >= 0.0001:
-                    if utilidad_neta > 0:
-                        debe_res, haber_res = 0.0, utilidad_neta
-                        desc_res = f"Utilidad neta del ejercicio - {nombre_resultado}"
-                    else:
-                        debe_res, haber_res = abs(utilidad_neta), 0.0
-                        desc_res = f"Pérdida neta del ejercicio - {nombre_resultado}"
-
-                    filas.append({
-                        "n_comprobante": comprobante_cierre,
-                        "descripcion": desc_res,
-                        "fecha": fecha_cierre,
-                        "plan_cuentas": codigo_resultado,
-                        "cuenta_contable": nombre_resultado,
-                        "referencia": referencia_cierre,
-                        "debe": round(debe_res, 4),
-                        "haber": round(haber_res, 4),
-                        "bloqueado": 1,
-                    })
-
-                columnas_asientos = [
-                    "n_comprobante", "descripcion", "fecha", "plan_cuentas",
-                    "cuenta_contable", "referencia", "debe", "haber", "bloqueado"
-                ]
-                return pd.DataFrame(filas, columns=columnas_asientos), utilidad_neta
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Total Debe", formato_contable(df_cierre["debe"].sum()))
+            m2.metric("Total Haber", formato_contable(df_cierre["haber"].sum()))
+            m3.metric(
+                "Utilidad Neta" if utilidad_neta >= 0 else "Pérdida Neta",
+                formato_contable(abs(utilidad_neta))
+            )
 
 
 
