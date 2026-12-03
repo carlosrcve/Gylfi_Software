@@ -24448,12 +24448,29 @@ elif opcion_menu == "📝 Asientos Contables":
                         sucursal_sel=sucursal,
                         referencia_cierre=f"CIERRE-{f_hasta_cierre.year}",
                     )
+
+                    if not df_cierre_2026.empty:
+                        df_cierre_2026["debe"] = pd.to_numeric(df_cierre_2026["debe"], errors="coerce").fillna(0.0).astype(float)
+                        df_cierre_2026["haber"] = pd.to_numeric(df_cierre_2026["haber"], errors="coerce").fillna(0.0).astype(float)
+
                     st.session_state["df_cierre_2026"] = df_cierre_2026
 
                     if df_cierre_2026.empty:
                         st.info("ℹ️ No hay movimientos acumulados en cuentas de detalle (4, 5, 6, 7 y 8) para el período seleccionado.")
                     else:
-                        st.dataframe(df_cierre_2026, use_container_width=True, height=450, hide_index=True)
+                        st.dataframe(
+                            df_cierre_2026.style.format({
+                                "debe": formato_contable,
+                                "haber": formato_contable,
+                            }),
+                            column_config={
+                                "debe": st.column_config.NumberColumn("Debe", format="%.2f"),
+                                "haber": st.column_config.NumberColumn("Haber", format="%.2f"),
+                            },
+                            use_container_width=True,
+                            height=450,
+                            hide_index=True,
+                        )
 
                         tot_debe_c = float(df_cierre_2026["debe"].sum())
                         tot_haber_c = float(df_cierre_2026["haber"].sum())
