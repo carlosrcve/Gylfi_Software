@@ -1,4 +1,4 @@
-¡# contabilidad.py
+# contabilidad.py
 import os
 import streamlit as st
 import streamlit as str_lit
