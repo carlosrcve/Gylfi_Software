@@ -1,4 +1,4 @@
-# contabilidad.py
+¡# contabilidad.py
 import os
 import streamlit as st
 import streamlit as str_lit
@@ -24016,8 +24016,8 @@ elif opcion_menu == "📝 Asientos Contables":
                 fecha_cierre: date,
                 codigo_resultado: str,
                 nombre_resultado: str,
-                prefijos_ingresos: tuple[str, ...] = ("4",),
-                prefijos_costos_gastos: tuple[str, ...] = ("5", "6"),
+                prefijos_ingresos_suman: tuple[str, ...] = ("4", "7"),
+                prefijos_egresos_restan: tuple[str, ...] = ("5", "6", "8"),
                 referencia_cierre: str = "CIERRE-ANUAL",
             ) -> tuple[pd.DataFrame, float]:
                 bal = df_bal.copy()
@@ -24033,22 +24033,27 @@ elif opcion_menu == "📝 Asientos Contables":
                 bal["Saldo Final"] = pd.to_numeric(bal["Saldo Final"], errors="coerce").fillna(0.0)
 
                 filas = []
-                total_debe_cierre = 0.0
-                total_haber_cierre = 0.0
+                total_suman_utilidad = 0.0   # Grupos 4 y 7
+                total_restan_utilidad = 0.0  # Grupos 5, 6 y 8
 
-                ingresos = bal[bal["codigo"].str.startswith(prefijos_ingresos)]
-                for _, row in ingresos.iterrows():
+                # 1. Grupos que SUMAN a la utilidad (4 y 7) -> saldo acreedor (< 0) cierra por el DEBE
+                cuentas_suman = bal[bal["codigo"].str.startswith(prefijos_ingresos_suman)]
+                for _, row in cuentas_suman.iterrows():
                     saldo = round(float(row["Saldo Final"]), 4)
                     if abs(saldo) < 0.0001:
                         continue
-                    debe_val = abs(saldo) if saldo < 0 else 0.0
-                    haber_val = saldo if saldo > 0 else 0.0
 
-                    total_debe_cierre += debe_val
-                    total_haber_cierre += haber_val
+                    if saldo < 0:
+                        debe_val, haber_val = abs(saldo), 0.0
+                        total_suman_utilidad += abs(saldo)
+                    else:
+                        # Si una cuenta 4 o 7 tuviera saldo deudor excepcional, resta de lo que suma
+                        debe_val, haber_val = 0.0, saldo
+                        total_suman_utilidad -= saldo
+
                     filas.append({
                         "n_comprobante": comprobante_cierre,
-                        "descripcion": f"Cierre de ingresos - {row['nombre']}",
+                        "descripcion": f"Cierre cuenta {row['codigo']} - {row['nombre']}",
                         "fecha": fecha_cierre,
                         "plan_cuentas": row["codigo"],
                         "cuenta_contable": row["nombre"],
@@ -24058,19 +24063,24 @@ elif opcion_menu == "📝 Asientos Contables":
                         "bloqueado": 1,
                     })
 
-                costos_gastos = bal[bal["codigo"].str.startswith(prefijos_costos_gastos)]
-                for _, row in costos_gastos.iterrows():
+                # 2. Grupos que RESTAN a la utilidad (5, 6 y 8) -> saldo deudor (> 0) cierra por el HABER
+                cuentas_restan = bal[bal["codigo"].str.startswith(prefijos_egresos_restan)]
+                for _, row in cuentas_restan.iterrows():
                     saldo = round(float(row["Saldo Final"]), 4)
                     if abs(saldo) < 0.0001:
                         continue
-                    haber_val = saldo if saldo > 0 else 0.0
-                    debe_val = abs(saldo) if saldo < 0 else 0.0
 
-                    total_debe_cierre += debe_val
-                    total_haber_cierre += haber_val
+                    if saldo > 0:
+                        haber_val, debe_val = saldo, 0.0
+                        total_restan_utilidad += saldo
+                    else:
+                        # Si una cuenta 5, 6 u 8 tuviera saldo acreedor excepcional, reduce lo que resta
+                        haber_val, debe_val = 0.0, abs(saldo)
+                        total_restan_utilidad -= abs(saldo)
+
                     filas.append({
                         "n_comprobante": comprobante_cierre,
-                        "descripcion": f"Cierre de costos/gastos - {row['nombre']}",
+                        "descripcion": f"Cierre cuenta {row['codigo']} - {row['nombre']}",
                         "fecha": fecha_cierre,
                         "plan_cuentas": row["codigo"],
                         "cuenta_contable": row["nombre"],
@@ -24080,8 +24090,12 @@ elif opcion_menu == "📝 Asientos Contables":
                         "bloqueado": 1,
                     })
 
-                utilidad_neta = round(total_debe_cierre - total_haber_cierre, 4)
+                # 3. Utilidad Neta = (4 + 7) - (5 + 6 + 8)
+                utilidad_neta = round(total_suman_utilidad - total_restan_utilidad, 4)
 
+                # Para cuadrar el asiento: Debe total de cierre = total_suman_utilidad + ajuste por 5/6/8 acreedores;
+                # Haber total de cierre = total_restan_utilidad + ajuste por 4/7 deudores.
+                # La diferencia (Debe_cierre - Haber_cierre) es exactamente utilidad_neta.
                 if abs(utilidad_neta) >= 0.0001:
                     if utilidad_neta > 0:
                         debe_res, haber_res = 0.0, utilidad_neta
