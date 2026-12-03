@@ -24455,18 +24455,23 @@ elif opcion_menu == "📝 Asientos Contables":
 
                     st.session_state["df_cierre_2026"] = df_cierre_2026
 
+                    def _fmt_num_es(val) -> str:
+                        try:
+                            num = float(val)
+                        except (TypeError, ValueError):
+                            return "0,00"
+                        if pd.isna(num):
+                            return "0,00"
+                        return f"{num:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
                     if df_cierre_2026.empty:
                         st.info("ℹ️ No hay movimientos acumulados en cuentas de detalle (4, 5, 6, 7 y 8) para el período seleccionado.")
                     else:
                         st.dataframe(
                             df_cierre_2026.style.format({
-                                "debe": formato_contable,
-                                "haber": formato_contable,
+                                "debe": _fmt_num_es,
+                                "haber": _fmt_num_es,
                             }),
-                            column_config={
-                                "debe": st.column_config.NumberColumn("Debe", format="%.2f"),
-                                "haber": st.column_config.NumberColumn("Haber", format="%.2f"),
-                            },
                             use_container_width=True,
                             height=450,
                             hide_index=True,
