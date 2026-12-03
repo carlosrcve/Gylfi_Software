@@ -24473,6 +24473,65 @@ elif opcion_menu == "📝 Asientos Contables":
                         else:
                             st.warning(f"⚠️ Diferencia pendiente en el asiento de cierre: {formato_contable(dif_cierre)}")
 
+                        # --- CONFIRMACIÓN Y BOTÓN PARA PROCESAR ASIENTO DE CIERRE ---
+                        st.divider()
+                        st.markdown("#### ⚠️ Confirmación de Cierre Contable")
+                        confirmar_cierre = st.checkbox(
+                            "¿Desea procesar el asiento de cierre y registrar estas líneas en `asientos_contables` con `bloqueado = 1`?",
+                            value=False,
+                            key="chk_confirmar_procesar_cierre_2026",
+                        )
+
+                        btn_procesar_cierre = st.button(
+                            "🔒 Procesar Asiento de Cierre",
+                            type="primary",
+                            disabled=not confirmar_cierre,
+                            use_container_width=True,
+                            key="btn_procesar_asiento_cierre_2026",
+                        )
+
+                        if btn_procesar_cierre:
+                            if abs(dif_cierre) >= 0.01:
+                                st.error(f"❌ No se puede procesar: el asiento está descuadrado por {formato_contable(dif_cierre)}.")
+                            else:
+                                conn_ins = conectar_db(db_actual)
+                                if not conn_ins:
+                                    st.error("❌ No se pudo conectar a la base de datos para guardar el asiento.")
+                                else:
+                                    try:
+                                        cur_ins = conn_ins.cursor()
+                                        sql_insert = f"""
+                                            INSERT INTO `{db_actual}`.asientos_contables (
+                                                n_comprobante, descripcion, fecha, plan_cuentas,
+                                                cuenta_contable, referencia, debe, haber, bloqueado
+                                            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                        """
+                                        valores_insert = [
+                                            (
+                                                str(r["n_comprobante"]),
+                                                str(r["descripcion"]),
+                                                r["fecha"].strftime("%Y-%m-%d") if hasattr(r["fecha"], "strftime") else str(r["fecha"]),
+                                                str(r["plan_cuentas"]),
+                                                str(r["cuenta_contable"]),
+                                                str(r["referencia"]),
+                                                float(r["debe"]),
+                                                float(r["haber"]),
+                                                int(r["bloqueado"]),
+                                            )
+                                            for _, r in df_cierre_2026.iterrows()
+                                        ]
+                                        cur_ins.executemany(sql_insert, valores_insert)
+                                        conn_ins.commit()
+                                        st.cache_data.clear()
+                                        st.success(
+                                            f"✅ Asiento de cierre `{n_comp_cierre.strip()}` procesado y guardado en `{db_actual}.asientos_contables` ({len(valores_insert)} líneas)."
+                                        )
+                                    except Exception as err_ins:
+                                        conn_ins.rollback()
+                                        st.error(f"❌ Error al procesar el asiento de cierre: {err_ins}")
+                                    finally:
+                                        conn_ins.close()
+
 
 
     elif sub_opcion == "Gestor Documental":
