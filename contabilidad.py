@@ -4017,6 +4017,120 @@ def mostrar_interfaz_mayor(f_ini_g, f_fin_g, db_nombre):
                 use_container_width=True
             )
 
+
+
+@st.cache_data(ttl=300)
+def generar_balance_comprobacion(db_name, f_i, f_f, sucursal):
+    if not db_name:
+        return pd.DataFrame(columns=['Código', 'Saldo Inicial', 'Debe', 'Haber', 'Saldo Final'])
+    
+    conn = conectar_db(db_name)
+    if not conn:
+        return pd.DataFrame(columns=['Código', 'Saldo Inicial', 'Debe', 'Haber', 'Saldo Final'])
+    
+    cursor = None
+    try:
+        cursor = conn.cursor()
+        
+        cursor.execute(f"SHOW COLUMNS FROM `{db_name}`.saldos_iniciales")
+        cols_si = [row[0].lower() for row in cursor.fetchall()]
+        col_c_si = next((c for c in cols_si if 'cuenta' in c or 'codigo' in c or 'plan' in c), cols_si[0])
+        
+        cursor.execute(f"SHOW COLUMNS FROM `{db_name}`.asientos_contables")
+        cols_ac = [row[0].lower() for row in cursor.fetchall()]
+        col_c_ac = next((c for c in cols_ac if 'cuenta' in c or 'codigo' in c or 'plan' in c), cols_ac[0])
+
+        # CONSULTA UNIFICADA, ROBUSTA Y CON MANEJO DE CONTRA-ACTIVO: 
+        # 1. Balance (1, 2, 3): Saldos iniciales manuales + histórico anterior (con CASE WHEN para invertir la depreciación acumulada 1.2.1.02).
+        # 2. Resultados (4, 5, 6, 7, 8): Acumulado del año en curso desde el 1 de enero hasta antes de f_i.
+        sql_si = f"""
+            SELECT plan_cuentas, SUM(val) as val FROM (
+                SELECT `{col_c_si}` as plan_cuentas, 
+                       SUM(CASE WHEN `{col_c_si}` LIKE '1.2.1.02%%' THEN (haber - debe) ELSE (debe - haber) END) as val 
+                FROM `{db_name}`.saldos_iniciales 
+                WHERE SUBSTRING(`{col_c_si}`, 1, 1) IN ('1', '2', '3')
+                GROUP BY `{col_c_si}`
+                UNION ALL
+                SELECT `{col_c_ac}` as plan_cuentas, 
+                       SUM(CASE WHEN `{col_c_ac}` LIKE '1.2.1.02%%' THEN (haber - debe) ELSE (debe - haber) END) as val 
+                FROM `{db_name}`.asientos_contables 
+                WHERE fecha < %s AND SUBSTRING(`{col_c_ac}`, 1, 1) IN ('1', '2', '3') 
+                GROUP BY `{col_c_ac}`
+                UNION ALL
+                SELECT `{col_c_ac}` as plan_cuentas, SUM(debe) - SUM(haber) as val 
+                FROM `{db_name}`.asientos_contables 
+                WHERE YEAR(fecha) = YEAR(%s) 
+                  AND fecha < %s 
+                  AND SUBSTRING(`{col_c_ac}`, 1, 1) IN ('4', '5', '6', '7', '8') 
+                GROUP BY `{col_c_ac}`
+            ) as acumulado_total
+            GROUP BY plan_cuentas
+        """
+        
+        sql_mo_d = f"SELECT `{col_c_ac}` as cuenta_id, SUM(debe) as val FROM `{db_name}`.asientos_contables WHERE fecha BETWEEN %s AND %s GROUP BY `{col_c_ac}`"
+        sql_mo_h = f"SELECT `{col_c_ac}` as cuenta_id, SUM(haber) as val FROM `{db_name}`.asientos_contables WHERE fecha BETWEEN %s AND %s GROUP BY `{col_c_ac}`"
+
+        # Pasamos f_i tres veces para los tres comodines %s de la consulta unificada de saldo inicial
+        df_si = ejecutar_consulta(sql_si, conn, params=(f_i, f_i, f_i))
+        df_debe = ejecutar_consulta(sql_mo_d, conn, params=(f_i, f_f))
+        df_haber = ejecutar_consulta(sql_mo_h, conn, params=(f_i, f_f))
+
+        dfs = {'si': df_si, 'debe': df_debe, 'haber': df_haber}
+        lista_frames = []
+        
+        for nombre, df_aux in dfs.items():
+            if df_aux is not None and not df_aux.empty:
+                df_aux.columns = [str(c).lower().strip() for c in df_aux.columns]
+                col_pc = next((c for c in df_aux.columns if 'cuenta' in c or 'plan' in c or 'codigo' in c), df_aux.columns[0])
+                col_val = next((c for c in df_aux.columns if c != col_pc), df_aux.columns[-1])
+                
+                df_aux = df_aux.rename(columns={col_pc: 'Código', col_val: nombre})
+                df_aux[nombre] = pd.to_numeric(df_aux[nombre], errors='coerce').fillna(0.0)
+                df_aux['Código'] = df_aux['Código'].astype(str).str.strip()
+                df_aux = df_aux.groupby('Código')[nombre].sum().reset_index()
+                df_aux = df_aux.set_index('Código')
+                lista_frames.append(df_aux)
+
+        if not lista_frames:
+            return pd.DataFrame(columns=['Código', 'Saldo Inicial', 'Debe', 'Haber', 'Saldo Final'])
+
+        balance = pd.concat(lista_frames, axis=1).fillna(0.0)
+        balance.reset_index(inplace=True)
+        
+        for c in ['si', 'debe', 'haber']:
+            if c not in balance.columns: 
+                balance[c] = 0.0
+            balance[c] = balance[c].astype(float)
+            
+        balance['Tipo'] = balance['Código'].astype(str).str[0]
+        balance['Saldo Inicial'] = balance['si']
+        
+        es_contra_activo = balance['Código'].astype(str).str.startswith('1.2')
+        es_deudor = (balance['Tipo'].isin(['1', '5', '6', '8'])) & (~es_contra_activo)
+        es_acreedor = balance['Tipo'].isin(['2', '3', '4', '7']) | es_contra_activo
+
+        balance.loc[es_acreedor, 'Saldo Inicial'] = balance.loc[es_acreedor, 'Saldo Inicial'] * -1
+
+        balance['Saldo Final'] = 0.0
+        balance.loc[es_deudor, 'Saldo Final'] = balance['Saldo Inicial'] + balance['debe'] - balance['haber']
+        balance.loc[es_acreedor, 'Saldo Final'] = balance['Saldo Inicial'] + balance['haber'] - balance['debe']
+        
+        return balance[['Código', 'Saldo Inicial', 'debe', 'haber', 'Saldo Final']].rename(columns={
+            'debe': 'Debe', 'haber': 'Haber'
+        })
+
+    except Exception as e:
+        st.error(f"❌ Error en comprobación: {e}")
+        return pd.DataFrame(columns=['Código', 'Saldo Inicial', 'Debe', 'Haber', 'Saldo Final'])
+    finally:
+        if cursor:
+            try: cursor.close()
+            except: pass
+        if conn:
+            try: conn.close()
+            except: pass
+
+
 @st.cache_data(ttl=300)
 def generar_balance_profesional(db_name, f_i, f_f, sucursal):
     """
