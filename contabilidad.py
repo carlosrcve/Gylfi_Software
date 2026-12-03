@@ -24137,39 +24137,81 @@ elif opcion_menu == "📝 Asientos Contables":
                 sucursal
             )
 
-            # Renombrar columnas si vienen con alias en español
-            renombres_tmp = {}
-            if not df_bal_tmp.empty:
+            if df_bal_tmp is None or not hasattr(df_bal_tmp, 'empty') or df_bal_tmp.empty:
+                st.info("ℹ️ No hay datos de asientos contables registrados para el rango de fechas seleccionado.")
+            else:
+                renombres_tmp = {}
                 if 'Código' in df_bal_tmp.columns: renombres_tmp['Código'] = 'codigo'
                 if 'Plan' in df_bal_tmp.columns: renombres_tmp['Plan'] = 'nombre'
                 if 'plan_cuentas' in df_bal_tmp.columns: renombres_tmp['plan_cuentas'] = 'nombre'
                 if renombres_tmp:
                     df_bal_tmp = df_bal_tmp.rename(columns=renombres_tmp)
 
-            if df_bal_tmp is None or df_bal_tmp.empty or df_plan_tmp.empty:
-                st.info("ℹ️ No hay datos de balance o plan de cuentas para generar el asiento de cierre.")
-            else:
-                # Buscar el nombre de la cuenta de resultado en plan_cuentas
-                match_res = df_plan_tmp[df_plan_tmp["codigo"].astype(str).str.strip() == cod_res_cierre.strip()]
-                nom_res_cierre = match_res.iloc[0]["nombre"] if not match_res.empty else "Resultado del Ejercicio"
+                columnas_necesarias = ['codigo', 'nombre', 'Saldo Inicial', 'Debe', 'Haber', 'Saldo Final', 'nivel']
+                faltantes = [c for c in columnas_necesarias if c not in df_bal_tmp.columns]
 
-                df_cierre, utilidad_neta = construir_frame_cierre(
-                    df_bal=df_bal_tmp,
-                    df_plan=df_plan_tmp,
-                    comprobante_cierre=n_comp_cierre.strip(),
-                    fecha_cierre=f_hasta_cierre,
-                    codigo_resultado=cod_res_cierre.strip(),
-                    nombre_resultado=nom_res_cierre,
-                )
+                if faltantes:
+                    st.error(f"❌ Error de estructura: Faltan las columnas {faltantes} en el resultado del balance.")
+                else:
+                    # 1. VISUALIZACIÓN DEL BALANCE DE COMPROBACIÓN
+                    df_display_cierre = df_bal_tmp[columnas_necesarias].copy()
+                    df_display_cierre['Cuenta'] = df_display_cierre.apply(
+                        lambda x: f"{'    ' * (int(x['nivel'])-1)}{x['nombre']}", axis=1
+                    )
 
-                st.dataframe(df_cierre, use_container_width=True, hide_index=True)
+                    st.dataframe(
+                        df_display_cierre.style.format({
+                            'Saldo Inicial': formato_contable,
+                            'Debe': formato_contable,
+                            'Haber': formato_contable,
+                            'Saldo Final': formato_contable
+                        }).apply(estilo_balance, axis=1),
+                        column_order=['codigo', 'Cuenta', 'Saldo Inicial', 'Debe', 'Haber', 'Saldo Final'],
+                        use_container_width=True, height=500, hide_index=True
+                    )
 
-                m1, m2, m3 = st.columns(3)
-                m1.metric("Total Debe", formato_contable(df_cierre["debe"].sum()))
-                m2.metric("Total Haber", formato_contable(df_cierre["haber"].sum()))
-                m3.metric(
-                    "Utilidad Neta" if utilidad_neta >= 0 else "Pérdida Neta",
-                    formato_contable(abs(utilidad_neta))
+                    fila_sigma = df_display_cierre[df_display_cierre['codigo'] == 'Σ']
+                    if not fila_sigma.empty:
+                        t = fila_sigma.iloc[0]
+                        t_inicial = float(t['Saldo Inicial'])
+                        t_debe = float(t['Debe'])
+                        t_haber = float(t['Haber'])
+                        t_final = float(t['Saldo Final'])
+                    else:
+                        t_inicial = t_debe = t_haber = t_final = 0.0
+
+                    # 2. CÁLCULO INTERNO DEL FRAME DE CIERRE (UTILIDAD / PÉRDIDA)
+                    utilidad_neta = 0.0
+                    df_cierre = pd.DataFrame()
+                    if not df_plan_tmp.empty:
+                        match_res = df_plan_tmp[df_plan_tmp["codigo"].astype(str).str.strip() == cod_res_cierre.strip()]
+                        nom_res_cierre = match_res.iloc[0]["nombre"] if not match_res.empty else "Resultado del Ejercicio"
+
+                        df_cierre, utilidad_neta = construir_frame_cierre(
+                            df_bal=df_bal_tmp,
+                            df_plan=df_plan_tmp,
+                            comprobante_cierre=n_comp_cierre.strip(),
+                            fecha_cierre=f_hasta_cierre,
+                            codigo_resultado=cod_res_cierre.strip(),
+                            nombre_resultado=nom_res_cierre,
+                        )
+                        st.session_state["df_cierre_generado"] = df_cierre
+
+                    st.markdown("### 📊 Resumen Patrimonial y Resultado del Período")
+                    m1, m2, m3, m4, m5 = st.columns(5)
+                    m1.metric("Saldo Inicial", formato_contable(t_inicial))
+                    m2.metric("Total Debe", formato_contable(t_debe))
+                    m3.metric("Total Haber", formato_contable(t_haber))
+                    m4.metric("Saldo Final", formato_contable(t_final))
+                    m5.metric(
+                        "Utilidad Neta" if utilidad_neta >= 0 else "Pérdida Neta",
+                        formato_contable(abs(utilidad_neta))
+                    )
+
+                    if abs(t_final) < 0.01:
+                        st.success("✅ La ecuación patrimonial está balanceada.")
+                    else:
+                        st.error(f"❌ Descuadre detectado: {formato_contable(t_final)}")
                 )
 
 
