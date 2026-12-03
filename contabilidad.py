@@ -23892,6 +23892,25 @@ elif opcion_menu == "📝 Asientos Contables":
         def obtener_datos_agente_cached(db_name):
             return obtener_datos_agente_db(db_name)
 
+        @st.cache_data(ttl=120, show_spinner=False)
+        def cargar_plan_cuentas_cached(db_name):
+            conn_p = conectar_db(db_name)
+            if not conn_p:
+                return pd.DataFrame()
+            try:
+                q_plan = f"SELECT id, codigo, nombre, nivel, tipo, padre FROM `{db_name}`.plan_cuentas ORDER BY codigo"
+                return pd.read_sql(q_plan, conn_p)
+            finally:
+                conn_p.close()
+
+        @st.cache_data(ttl=60, show_spinner="Calculando balance...")
+        def obtener_balance_cierre_cached(db_name_param, fecha_desde_str, fecha_hasta_str, sucursal_sel):
+            try:
+                return generar_balance_profesional(db_name_param, fecha_desde_str, fecha_hasta_str, sucursal_sel)
+            except Exception as err:
+                st.error(f"❌ Error al obtener balance: {err}")
+                return pd.DataFrame()
+
         empresa_data = obtener_datos_agente_cached(db_actual)
 
         if empresa_data and rol != 'admin':
@@ -23902,7 +23921,7 @@ elif opcion_menu == "📝 Asientos Contables":
         if not empresa_data:
             st.error("⚠️ No se pudieron cargar los datos de la empresa.")
         else:
-            # 2. CONFIGURACIÓN DEL TIPO DE CIERRE
+            # 2. TIPO DE CIERRE Y PERÍODO
             tipo_cierre = st.radio(
                 "📌 Seleccione el tipo de cierre contable:",
                 options=["Cierre Mensual", "Cierre Anual"],
@@ -23911,19 +23930,22 @@ elif opcion_menu == "📝 Asientos Contables":
             )
 
             col_per1, col_per2 = st.columns(2)
-            
             meses_nombres = [
-                "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", 
+                "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
                 "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
             ]
-            
-            ano_actual = pd.Timestamp.now().year
+            meses_dict = {
+                "Enero": "01", "Febrero": "02", "Marzo": "03", "Abril": "04",
+                "Mayo": "05", "Junio": "06", "Julio": "07", "Agosto": "08",
+                "Septiembre": "09", "Octubre": "10", "Noviembre": "11", "Diciembre": "12"
+            }
 
+            ano_actual = pd.Timestamp.now().year
             with col_per1:
                 ano_sel = st.selectbox(
-                    "Año del Cierre", 
-                    options=list(range(ano_actual, 2023, -1)), 
-                    index=0, 
+                    "Año del Cierre",
+                    options=list(range(ano_actual, 2023, -1)),
+                    index=0,
                     key="cierre_ano_sel"
                 )
 
@@ -23931,138 +23953,116 @@ elif opcion_menu == "📝 Asientos Contables":
             if tipo_cierre == "Cierre Mensual":
                 with col_per2:
                     mes_sel = st.selectbox(
-                        "Mes a Cerrar", 
-                        options=meses_nombres, 
-                        index=pd.Timestamp.now().month - 1, 
+                        "Mes a Cerrar",
+                        options=meses_nombres,
+                        index=pd.Timestamp.now().month - 1,
                         key="cierre_mes_sel"
                     )
+                m_num = meses_dict[mes_sel]
+                ultimo_d = calendar.monthrange(int(ano_sel), int(m_num))[1]
+                f_desde_str = f"{ano_sel}-{m_num}-01"
+                f_hasta_str = f"{ano_sel}-{m_num}-{ultimo_d:02d}"
+                fecha_cierre_date = pd.to_datetime(f_hasta_str).date()
+                n_comp_default = f"CIE-{ano_sel}{m_num}"
+                ref_default = f"CIERRE-MENSUAL-{ano_sel}-{m_num}"
             else:
                 with col_per2:
-                    st.info(f"ℹ️ El **Cierre Anual** procesa el ejercicio económico completo al 31/12 de {ano_sel} para transferir las cuentas de resultados.")
+                    st.info(f"ℹ️ El **Cierre Anual** procesa el ejercicio al 31/12 de {ano_sel}.")
+                f_desde_str = f"{ano_sel}-01-01"
+                f_hasta_str = f"{ano_sel}-12-31"
+                fecha_cierre_date = pd.to_datetime(f_hasta_str).date()
+                n_comp_default = f"CIE-{ano_sel}"
+                ref_default = f"CIERRE-ANUAL-{ano_sel}"
+
+            sucursal = st.session_state.get('SUCURSAL_SELECCIONADA', 'Todas')
+            df_bal_cierre = obtener_balance_cierre_cached(db_actual, f_desde_str, f_hasta_str, sucursal)
+            df_plan_cuentas = cargar_plan_cuentas_cached(db_actual)
 
             st.divider()
 
-            # 3. ACCIONES Y PROCESAMIENTO
-            st.markdown("---")
-            st.subheader("⚠️ Autorización y Cierre de Período")
-            
-            if tipo_cierre == "Cierre Mensual":
-                st.warning(
-                    f"**¡Atención!** Está a punto de realizar el **Cierre Mensual de {mes_sel} {ano_sel}**. "
-                    "Al autorizar y ejecutar este proceso, **se bloquearán todos los asientos contables** de este mes, "
-                    "lo que impedirá registrar, modificar o eliminar transacciones con fecha de dicho período."
-                )
-            else:
-                st.warning(
-                    f"**¡Atención!** Está a punto de realizar el **Cierre Anual del ejercicio {ano_sel}**. "
-                    "Esta acción bloqueará las transacciones correspondientes al período de cierre anual."
-                )
+            # 3. PESTAÑAS DEL MÓDULO
+            tab_asiento_cierre, tab_saldos_iniciales, tab_historial = st.tabs([
+                "🧾 Asiento de Cierre",
+                "📥 Saldos Iniciales",
+                "📋 Historial y Bloqueo"
+            ])
 
-            autorizar_cierre = st.checkbox(
-                f"Confirmo que deseo cerrar y bloquear contablemente el período seleccionado ({mes_sel if tipo_cierre == 'Cierre Mensual' else 'Anual'} {ano_sel})",
-                key="check_autorizar_cierre"
-            )
+            # --- PRIMERA PESTAÑA: ASIENTO DE CIERRE ---
+            with tab_asiento_cierre:
+                st.markdown("#### 🧾 Generación del Asiento de Cierre")
+                st.caption("Las cuentas de **ingresos** cierran por el **Debe**; las de **costos y gastos** cierran por el **Haber**. La diferencia neta es la utilidad o pérdida del ejercicio.")
 
-            col_btn1, _ = st.columns(2)
-            
-            with col_btn1:
-                btn_calcular_cierre = st.button(
-                    f"⚙️ Calcular y Generar {tipo_cierre}", 
-                    type="primary", 
-                    use_container_width=True,
-                    disabled=not autorizar_cierre
-                )
-
-            if not autorizar_cierre:
-                st.info("ℹ️ Debe marcar la casilla de confirmación superior para habilitar el botón de procesamiento y cierre.")
-
-            if btn_calcular_cierre and autorizar_cierre:
-                conn_cierre = conectar_db(db_actual)
-                if conn_cierre:
-                    try:
-                        with conn_cierre.cursor() as cursor:
-                            meses_dict = {
-                                "Enero": "01", "Febrero": "02", "Marzo": "03", "Abril": "04", 
-                                "Mayo": "05", "Junio": "06", "Julio": "07", "Agosto": "08", 
-                                "Septiembre": "09", "Octubre": "10", "Noviembre": "11", "Diciembre": "12"
-                            }
-                            
-                            if tipo_cierre == "Cierre Mensual":
-                                m_num = meses_dict[mes_sel]
-                                ultimo_d = calendar.monthrange(int(ano_sel), int(m_num))[1]
-                                fecha_cierre = f"{ano_sel}-{m_num}-{ultimo_d:02d}"
-                                
-                                query_bloqueo = f"""
-                                    UPDATE `{db_actual}`.asientos_contables 
-                                    SET bloqueado = 1 
-                                    WHERE YEAR(fecha) = %s AND MONTH(fecha) = %s
-                                """
-                                cursor.execute(query_bloqueo, (int(ano_sel), int(m_num)))
-                            else:
-                                fecha_cierre = f"{ano_sel}-12-31"
-                                
-                                query_bloqueo = f"""
-                                    UPDATE `{db_actual}`.asientos_contables 
-                                    SET bloqueado = 1 
-                                    WHERE YEAR(fecha) = %s
-                                """
-                                cursor.execute(query_bloqueo, (int(ano_sel),))
-
-                            conn_cierre.commit()
-
-                        st.success(f"✅ Proceso de **{tipo_cierre}** completado con éxito. El período ha sido **bloqueado** en `{db_actual}` para la fecha límite `{fecha_cierre}`.")
-                        
-                        registrar_log_automatico(
-                            conn_cierre, 
-                            "GENERACION_CIERRE_CONTABLE", 
-                            f"Usuario {st.session_state.get('usuario', 'Admin')} generó y bloqueó {tipo_cierre} ({fecha_cierre}) para {db_actual}"
-                        )
-                        
-                        # Limpiamos caché para reflejar el bloqueo y los cierres de inmediato
-                        st.cache_data.clear()
-                        st.rerun()
-
-                    except Exception as e:
-                        if conn_cierre:
-                            conn_cierre.rollback()
-                        st.error(f"❌ Error al procesar el cierre contable y el bloqueo: {e}")
-                    finally:
-                        if conn_cierre:
-                            conn_cierre.close()
+                if df_bal_cierre is None or df_bal_cierre.empty or df_plan_cuentas.empty:
+                    st.info("ℹ️ No hay saldos o plan de cuentas disponibles para este período.")
                 else:
-                    st.error("❌ No se pudo conectar a la base de datos para realizar el cierre.")
+                    cuentas_patrimonio = df_plan_cuentas[
+                        (df_plan_cuentas['tipo'].astype(str).str.strip().str.lower() == 'detalle') &
+                        (df_plan_cuentas['codigo'].astype(str).str.strip().str.startswith('3'))
+                    ].copy()
 
-            st.markdown("---")
-            st.subheader("📋 Historial de Asientos de Cierre Registrados")
-            
-            # --- FUNCIÓN CON CACHÉ PARA CONSULTAR CIERRES ---
-            @st.cache_data(ttl=60, show_spinner=False)
-            def cargar_historial_cierres_cached(empresa, ano):
-                df = pd.DataFrame()
-                try:
-                    conn = conectar_db(empresa)
-                    if conn:
-                        query_cierres = f"""
-                            SELECT n_comprobante as 'Nº Comprobante', fecha as 'Fecha', descripcion as 'Concepto', 
-                                   SUM(debe) as 'Total Debe', SUM(haber) as 'Total Haber'
-                            FROM `{empresa}`.asientos_contables 
-                            WHERE descripcion LIKE '%CIERRE%' AND YEAR(fecha) = %s
-                            GROUP BY n_comprobante, fecha, descripcion 
-                            ORDER BY fecha DESC
-                        """
-                        df = pd.read_sql(query_cierres, conn, params=(ano,))
-                        conn.close()
-                except Exception:
-                    pass
-                return df
+                    opciones_res = []
+                    mapa_res = {}
+                    for _, r_pat in cuentas_patrimonio.iterrows():
+                        etiqueta = f"{r_pat['codigo']} - {r_pat['nombre']}"
+                        opciones_res.append(etiqueta)
+                        mapa_res[etiqueta] = (str(r_pat['codigo']).strip(), str(r_pat['nombre']).strip())
 
-            df_cierres = cargar_historial_cierres_cached(db_actual, ano_sel)
+                    c1, c2, c3 = st.columns(3)
+                    with c1:
+                        n_comp_cierre = st.text_input("Nº Comprobante", value=n_comp_default, key="txt_comp_cierre")
+                    with c2:
+                        fecha_cierre_input = st.date_input("Fecha de Cierre", value=fecha_cierre_date, key="date_comp_cierre")
+                    with c3:
+                        if opciones_res:
+                            sel_res = st.selectbox("Cuenta Utilidad / Pérdida", options=opciones_res, key="sel_cta_resultado")
+                            cod_resultado, nom_resultado = mapa_res[sel_res]
+                        else:
+                            cod_resultado = st.text_input("Código Cuenta Resultado", value="3.1.3.01.001", key="txt_cod_res")
+                            nom_resultado = st.text_input("Nombre Cuenta Resultado", value="Resultado del Ejercicio", key="txt_nom_res")
 
-            if not df_cierres.empty:
-                st.dataframe(df_cierres, use_container_width=True, hide_index=True)
-                st.info("💡 Para visualizar el detalle completo o imprimir el comprobante de cierre en PDF, puedes copiar el número de comprobante y usar la opción **'Consultar Comprobante'**.")
-            else:
-                st.info(f"ℹ️ No se han encontrado asientos de cierre registrados para el año **{ano_sel}** en la empresa `{db_actual}`.")
+                    df_frame_cierre, utilidad_neta = construir_frame_cierre(
+                        df_bal=df_bal_cierre,
+                        df_plan=df_plan_cuentas,
+                        comprobante_cierre=n_comp_cierre.strip() or n_comp_default,
+                        fecha_cierre=fecha_cierre_input,
+                        codigo_resultado=cod_resultado,
+                        nombre_resultado=nom_resultado,
+                        referencia_cierre=ref_default,
+                    )
+
+                    st.markdown("**Frame del Asiento de Cierre (`asientos_contables`):**")
+                    df_frame_cierre_edit = st.data_editor(
+                        df_frame_cierre,
+                        use_container_width=True,
+                        hide_index=True,
+                        num_rows="dynamic",
+                        key="editor_frame_cierre"
+                    )
+
+                    st.session_state[f"df_cierre_activo_{db_actual}_{ano_sel}_{mes_sel}_{tipo_cierre}"] = df_frame_cierre_edit
+
+                    tot_d = float(pd.to_numeric(df_frame_cierre_edit['debe'], errors='coerce').fillna(0.0).sum()) if not df_frame_cierre_edit.empty else 0.0
+                    tot_h = float(pd.to_numeric(df_frame_cierre_edit['haber'], errors='coerce').fillna(0.0).sum()) if not df_frame_cierre_edit.empty else 0.0
+                    diff = round(tot_d - tot_h, 4)
+
+                    m1, m2, m3 = st.columns(3)
+                    m1.metric("Total Debe Cierre", formato_contable(tot_d))
+                    m2.metric("Total Haber Cierre", formato_contable(tot_h))
+                    etiqueta_res = "Utilidad Neta del Ejercicio" if utilidad_neta >= 0 else "Pérdida Neta del Ejercicio"
+                    m3.metric(etiqueta_res, formato_contable(abs(utilidad_neta)))
+
+                    if abs(diff) < 0.01:
+                        st.success("✅ Asiento de cierre cuadrado (Debe = Haber).")
+                    else:
+                        st.warning(f"⚠️ Diferencia en el asiento de cierre: {formato_contable(diff)}")
+
+            with tab_saldos_iniciales:
+                st.info("ℹ️ Listo para conectar `generar_saldos_iniciales_desde_cierre` en el siguiente paso.")
+
+            with tab_historial:
+                st.info("ℹ️ Listo para conectar el guardado, bloqueo y consulta de cierres en el siguiente paso.")
+
+
 
     elif sub_opcion == "Gestor Documental":
         st.subheader("📁 Gestor Documental en la Nube (Almacenamiento MySQL)")
