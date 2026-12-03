@@ -24212,7 +24212,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         st.success("✅ La ecuación patrimonial está balanceada.")
                     else:
                         st.error(f"❌ Descuadre detectado: {formato_contable(t_final)}")
-                )
+                
 
 
 
