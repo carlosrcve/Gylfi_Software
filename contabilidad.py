@@ -23152,8 +23152,137 @@ elif opcion_menu == "📝 Asientos Contables":
         if not empresa_data:
             st.error("⚠️ No se pudieron cargar los datos de la empresa.")
         else:
+            def _fmt_num_es_apertura(val) -> str:
+                try:
+                    num = float(val)
+                except (TypeError, ValueError):
+                    return "0,00"
+                if pd.isna(num):
+                    return "0,00"
+                return f"{num:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+            def generar_frame_saldos_iniciales(
+                db_name: str,
+                fecha_corte_cierre: date,
+                fecha_apertura: date,
+                comprobante_apertura: str,
+                sucursal_sel: str = "Todas",
+                referencia_apertura: str = "APERTURA",
+            ) -> pd.DataFrame:
+                """
+                Busca en asientos_contables los saldos acumulados hasta fecha_corte_cierre
+                (ej. 2026-12-31) de las cuentas 'Detalle' de clases 1, 2 y 3 y construye
+                el asiento de saldos iniciales con fecha_apertura (ej. 2027-01-01).
+                """
+                columnas_asientos = [
+                    "n_comprobante", "descripcion", "fecha", "plan_cuentas",
+                    "cuenta_contable", "referencia", "debe", "haber", "bloqueado"
+                ]
+                conn_ap = conectar_db(db_name)
+                if not conn_ap:
+                    return pd.DataFrame(columns=columnas_asientos)
+
+                try:
+                    df_plan_ap = pd.read_sql(
+                        f"SELECT codigo, nombre, tipo FROM `{db_name}`.plan_cuentas ORDER BY codigo",
+                        conn_ap,
+                    )
+                    if df_plan_ap is None or df_plan_ap.empty:
+                        return pd.DataFrame(columns=columnas_asientos)
+
+                    df_plan_ap["codigo"] = df_plan_ap["codigo"].astype(str).str.strip()
+                    df_plan_ap["tipo_norm"] = df_plan_ap["tipo"].astype(str).str.strip().str.lower()
+                    df_plan_ap["clase"] = df_plan_ap["codigo"].str[:1]
+
+                    df_det_123 = df_plan_ap[
+                        (df_plan_ap["tipo_norm"] == "detalle") & (df_plan_ap["clase"].isin(["1", "2", "3"]))
+                    ].copy()
+
+                    if df_det_123.empty:
+                        return pd.DataFrame(columns=columnas_asientos)
+
+                    codigos_123 = sorted(df_det_123["codigo"].unique().tolist())
+                    placeholders = ", ".join(["%s"] * len(codigos_123))
+                    f_corte_str = fecha_corte_cierre.strftime("%Y-%m-%d")
+
+                    sql_saldos = f"""
+                        SELECT
+                            TRIM(plan_cuentas) AS codigo,
+                            COALESCE(SUM(debe), 0) AS sum_debe,
+                            COALESCE(SUM(haber), 0) AS sum_haber
+                        FROM `{db_name}`.asientos_contables
+                        WHERE fecha <= %s
+                          AND TRIM(plan_cuentas) IN ({placeholders})
+                    """
+                    params_saldos = [f_corte_str] + codigos_123
+
+                    if sucursal_sel and sucursal_sel != "Todas":
+                        sql_saldos += " AND sucursal = %s"
+                        params_saldos.append(sucursal_sel)
+
+                    sql_saldos += " GROUP BY TRIM(plan_cuentas)"
+                    df_saldos = pd.read_sql(sql_saldos, conn_ap, params=tuple(params_saldos))
+                finally:
+                    conn_ap.close()
+
+                mapa_saldos = {}
+                if df_saldos is not None and not df_saldos.empty:
+                    for _, r_s in df_saldos.iterrows():
+                        mapa_saldos[str(r_s["codigo"]).strip()] = (
+                            float(pd.to_numeric(r_s["sum_debe"], errors="coerce") or 0.0),
+                            float(pd.to_numeric(r_s["sum_haber"], errors="coerce") or 0.0),
+                        )
+
+                filas_ap = []
+                for _, r_cta in df_det_123.iterrows():
+                    cod = str(r_cta["codigo"]).strip()
+                    nom = str(r_cta["nombre"]).strip()
+                    cl = str(r_cta["clase"]).strip()
+
+                    db_acum, hb_acum = mapa_saldos.get(cod, (0.0, 0.0))
+                    debe_ap = 0.0
+                    haber_ap = 0.0
+
+                    if cl == "1":
+                        # Activo: naturaleza deudora (debe - haber)
+                        saldo_deudor = round(db_acum - hb_acum, 4)
+                        if abs(saldo_deudor) < 0.0001:
+                            continue
+                        if saldo_deudor > 0:
+                            debe_ap = saldo_deudor
+                        else:
+                            haber_ap = abs(saldo_deudor)
+                    else:
+                        # Pasivo (2) y Patrimonio (3): naturaleza acreedora (haber - debe)
+                        saldo_acreedor = round(hb_acum - db_acum, 4)
+                        if abs(saldo_acreedor) < 0.0001:
+                            continue
+                        if saldo_acreedor > 0:
+                            haber_ap = saldo_acreedor
+                        else:
+                            debe_ap = abs(saldo_acreedor)
+
+                    filas_ap.append({
+                        "n_comprobante": comprobante_apertura,
+                        "descripcion": f"Saldo inicial al {fecha_apertura.strftime('%Y-%m-%d')} ({cod}) - {nom}",
+                        "fecha": fecha_apertura,
+                        "plan_cuentas": cod,
+                        "cuenta_contable": nom,
+                        "referencia": referencia_apertura,
+                        "debe": round(debe_ap, 4),
+                        "haber": round(haber_ap, 4),
+                        "bloqueado": 0,
+                    })
+
+                return pd.DataFrame(filas_ap, columns=columnas_asientos)
+
             # --- MENÚ DE PESTAÑAS ---
-            tab1, tab2, tab3 = st.tabs(["📖 Ver Comprobante", "📥 Importar Excel", "🗑️ Gestionar Data"])
+            tab1, tab2, tab3, tab4 = st.tabs([
+                "📖 Ver Comprobante",
+                "📥 Importar Excel",
+                "🗑️ Gestionar Data",
+                "🚀 Generar Asiento de Saldos Iniciales",
+            ])
 
             # ==========================================
             # PESTAÑA 1: VER COMPROBANTE
@@ -23365,6 +23494,133 @@ elif opcion_menu == "📝 Asientos Contables":
                                             pass
                     else:
                         st.info("💡 Debe marcar la casilla de arriba para habilitar el botón de borrado.")
+
+            # ==========================================
+            # PESTAÑA 4: GENERAR ASIENTO DE SALDOS INICIALES
+            # ==========================================
+            with tab4:
+                st.markdown("### 🚀 Generar Asiento de Saldos Iniciales (Cuentas Detalle 1, 2 y 3)")
+                st.caption("Toma los saldos acumulados al cierre (por defecto `2026-12-31`) de las cuentas tipo detalle de clases 1, 2 y 3 y genera el asiento de apertura con fecha del 1 de enero del nuevo período fiscal.")
+
+                sucursal_ap = st.session_state.get('SUCURSAL_SELECCIONADA', 'Todas')
+
+                fa1, fa2, fa3 = st.columns(3)
+                fecha_corte_ap = fa1.date_input(
+                    "Fecha Corte Cierre Acumulado",
+                    value=date(2026, 12, 31),
+                    key="ap_fecha_corte_cierre",
+                )
+                fecha_ini_nuevo_periodo = fa2.date_input(
+                    "Fecha Asiento Apertura (Nuevo Período)",
+                    value=date(fecha_corte_ap.year + 1, 1, 1),
+                    key="ap_fecha_apertura_1_enero",
+                )
+                n_comp_apertura = fa3.text_input(
+                    "Nº Comprobante de Apertura",
+                    value=f"APE-{fecha_ini_nuevo_periodo.year}",
+                    key="ap_n_comprobante",
+                )
+
+                df_asiento_apertura = generar_frame_saldos_iniciales(
+                    db_name=db_actual,
+                    fecha_corte_cierre=fecha_corte_ap,
+                    fecha_apertura=fecha_ini_nuevo_periodo,
+                    comprobante_apertura=n_comp_apertura.strip(),
+                    sucursal_sel=sucursal_ap,
+                    referencia_apertura=f"APE-{fecha_ini_nuevo_periodo.year}",
+                )
+
+                if not df_asiento_apertura.empty:
+                    df_asiento_apertura["debe"] = pd.to_numeric(df_asiento_apertura["debe"], errors="coerce").fillna(0.0).astype(float)
+                    df_asiento_apertura["haber"] = pd.to_numeric(df_asiento_apertura["haber"], errors="coerce").fillna(0.0).astype(float)
+
+                st.session_state["df_asiento_apertura_generado"] = df_asiento_apertura
+
+                if df_asiento_apertura.empty:
+                    st.info("ℹ️ No se encontraron saldos acumulados en cuentas de detalle (1, 2 y 3) hasta la fecha de cierre seleccionada.")
+                else:
+                    st.dataframe(
+                        df_asiento_apertura.style.format({
+                            "debe": _fmt_num_es_apertura,
+                            "haber": _fmt_num_es_apertura,
+                        }),
+                        use_container_width=True,
+                        height=450,
+                        hide_index=True,
+                    )
+
+                    tot_debe_ap = float(df_asiento_apertura["debe"].sum())
+                    tot_haber_ap = float(df_asiento_apertura["haber"].sum())
+                    dif_ap = round(tot_debe_ap - tot_haber_ap, 4)
+
+                    m_ap1, m_ap2, m_ap3 = st.columns(3)
+                    m_ap1.metric("Total Debe Apertura", _fmt_num_es_apertura(tot_debe_ap))
+                    m_ap2.metric("Total Haber Apertura", _fmt_num_es_apertura(tot_haber_ap))
+                    m_ap3.metric("Diferencia Debe - Haber", _fmt_num_es_apertura(dif_ap))
+
+                    if abs(dif_ap) < 0.01:
+                        st.success("✅ Asiento de saldos iniciales cuadrado.")
+                    else:
+                        st.warning(f"⚠️ El asiento de apertura presenta diferencia de { _fmt_num_es_apertura(dif_ap) }. Verifica que el cierre de resultados (4, 5, 6, 7, 8 -> 3...) ya esté procesado al 31/12.")
+
+                    st.divider()
+                    st.markdown("#### ✅ Confirmación para Generar Asiento Contable")
+                    acuerdo_apertura = st.checkbox(
+                        f"Estoy de acuerdo en generar y registrar este asiento de saldos iniciales con fecha `{fecha_ini_nuevo_periodo.strftime('%Y-%m-%d')}` en `{db_actual}.asientos_contables`.",
+                        value=False,
+                        key="chk_acuerdo_asiento_apertura",
+                    )
+
+                    btn_generar_apertura = st.button(
+                        "✨ Generar Asiento de Saldos Iniciales",
+                        type="primary",
+                        disabled=not acuerdo_apertura,
+                        use_container_width=True,
+                        key="btn_generar_asiento_saldos_iniciales",
+                    )
+
+                    if btn_generar_apertura:
+                        if abs(dif_ap) >= 0.01:
+                            st.error(f"❌ No se puede generar el asiento: descuadre de {_fmt_num_es_apertura(dif_ap)}.")
+                        else:
+                            conn_ins_ap = conectar_db(db_actual)
+                            if not conn_ins_ap:
+                                st.error("❌ No se pudo conectar a la base de datos.")
+                            else:
+                                try:
+                                    cur_ap = conn_ins_ap.cursor()
+                                    sql_ins_ap = f"""
+                                        INSERT INTO `{db_actual}`.asientos_contables (
+                                            n_comprobante, descripcion, fecha, plan_cuentas,
+                                            cuenta_contable, referencia, debe, haber, bloqueado
+                                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                    """
+                                    fecha_ap_str = fecha_ini_nuevo_periodo.strftime("%Y-%m-%d")
+                                    valores_ap = [
+                                        (
+                                            str(r["n_comprobante"]),
+                                            str(r["descripcion"]),
+                                            fecha_ap_str,
+                                            str(r["plan_cuentas"]),
+                                            str(r["cuenta_contable"]),
+                                            str(r["referencia"]),
+                                            float(r["debe"]),
+                                            float(r["haber"]),
+                                            int(r["bloqueado"]),
+                                        )
+                                        for _, r in df_asiento_apertura.iterrows()
+                                    ]
+                                    cur_ap.executemany(sql_ins_ap, valores_ap)
+                                    conn_ins_ap.commit()
+                                    st.cache_data.clear()
+                                    st.success(
+                                        f"✅ Asiento de saldos iniciales `{n_comp_apertura.strip()}` registrado en `{db_actual}.asientos_contables` con fecha `{fecha_ap_str}` ({len(valores_ap)} líneas)."
+                                    )
+                                except Exception as err_ap:
+                                    conn_ins_ap.rollback()
+                                    st.error(f"❌ Error al generar el asiento de saldos iniciales: {err_ap}")
+                                finally:
+                                    conn_ins_ap.close()
 
 
     elif sub_opcion == "Activo Fijo":
