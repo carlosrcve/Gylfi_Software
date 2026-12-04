@@ -24689,26 +24689,31 @@ elif opcion_menu == "📝 Asientos Contables":
                 if df_plan_tmp.empty:
                     st.info("ℹ️ No hay cuentas cargadas en `plan_cuentas`.")
                 else:
+                    fecha_cierre_input = st.date_input(
+                        "Fecha de Cierre",
+                        value=f_hasta_cierre if isinstance(f_hasta_cierre, date) else date(2026, 12, 31),
+                        key="f2_fecha_cierre_input",
+                    )
+                    fecha_cierre_str = fecha_cierre_input.strftime("%Y-%m-%d")
+
                     cod_res_limpio = cod_res_cierre.strip()
                     match_res = df_plan_tmp[df_plan_tmp["codigo"].astype(str).str.strip() == cod_res_limpio]
                     nom_res_cierre = match_res.iloc[0]["nombre"] if not match_res.empty else "Resultado del Ejercicio"
-
-                    fecha_registro_cierre = date(2026, 12, 31)
 
                     df_cierre_2026, utilidad_2026 = cerrar_cuentas_detalle_2026(
                         db_name=db_actual,
                         df_plan=df_plan_tmp,
                         fecha_inicio_2026=f_desde_cierre,
-                        fecha_cierre=fecha_registro_cierre,
+                        fecha_cierre=fecha_cierre_input,
                         comprobante_cierre=n_comp_cierre.strip(),
                         codigo_resultado=cod_res_limpio,
                         nombre_resultado=nom_res_cierre,
                         sucursal_sel=sucursal,
-                        referencia_cierre=f"CIERRE-{fecha_registro_cierre.year}",
+                        referencia_cierre=f"CIERRE-{fecha_cierre_input.year}",
                     )
 
                     if not df_cierre_2026.empty:
-                        df_cierre_2026["fecha"] = fecha_registro_cierre
+                        df_cierre_2026["fecha"] = fecha_cierre_input
                         df_cierre_2026["debe"] = pd.to_numeric(df_cierre_2026["debe"], errors="coerce").fillna(0.0).astype(float)
                         df_cierre_2026["haber"] = pd.to_numeric(df_cierre_2026["haber"], errors="coerce").fillna(0.0).astype(float)
 
@@ -24758,7 +24763,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         st.divider()
                         st.markdown("#### ⚠️ Confirmación de Cierre Contable")
                         confirmar_cierre = st.checkbox(
-                            "¿Desea procesar el asiento de cierre al `2026-12-31` y registrar estas líneas en `asientos_contables` con `bloqueado = 1`?",
+                            f"¿Desea procesar el asiento de cierre al `{fecha_cierre_str}` y registrar estas líneas en `asientos_contables` con `bloqueado = 1`?",
                             value=False,
                             key="chk_confirmar_procesar_cierre_2026",
                         )
@@ -24791,7 +24796,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                             (
                                                 str(r["n_comprobante"]),
                                                 str(r["descripcion"]),
-                                                "2026-12-31",
+                                                fecha_cierre_str,
                                                 str(r["plan_cuentas"]),
                                                 str(r["cuenta_contable"]),
                                                 str(r["referencia"]),
@@ -24805,7 +24810,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                         conn_ins.commit()
                                         st.cache_data.clear()
                                         st.success(
-                                            f"✅ Asiento de cierre `{n_comp_cierre.strip()}` guardado en `{db_actual}.asientos_contables` con fecha `2026-12-31` ({len(valores_insert)} líneas)."
+                                            f"✅ Asiento de cierre `{n_comp_cierre.strip()}` guardado en `{db_actual}.asientos_contables` con fecha `{fecha_cierre_str}` ({len(valores_insert)} líneas)."
                                         )
                                     except Exception as err_ins:
                                         conn_ins.rollback()
