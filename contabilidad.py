@@ -19719,8 +19719,8 @@ elif opcion_menu == "📝 Asientos Contables":
                                                 query_insert = """
                                                     INSERT INTO asientos_contables (
                                                         n_comprobante, descripcion, fecha, plan_cuentas, 
-                                                        cuenta_contable, referencia, debe, haber, bloqueado
-                                                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                                        cuenta_contable, referencia, debe, haber
+                                                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                                                 """
                                                 
                                                 for _, row in df_subido.iterrows():
@@ -19732,7 +19732,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                                     ref = row.get('referencia', '')
                                                     deb = row.get('debe', 0.0)
                                                     hab = row.get('haber', 0.0)
-                                                    bloq = row.get('bloqueado', 0)
+                                                    #bloq = row.get('bloqueado', 0)
 
                                                     cursor.execute(query_insert, (
                                                         str(comp.iloc[0] if hasattr(comp, 'iloc') else comp),
@@ -19743,7 +19743,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                                         str(ref.iloc[0] if hasattr(ref, 'iloc') else ref),
                                                         float(deb.iloc[0] if hasattr(deb, 'iloc') else deb),
                                                         float(hab.iloc[0] if hasattr(hab, 'iloc') else hab),
-                                                        int(bloq.iloc[0] if hasattr(bloq, 'iloc') else bloq)
+                                                        #int(bloq.iloc[0] if hasattr(bloq, 'iloc') else bloq)
                                                     ))
                                                 conn_imp.commit()
 
