@@ -7639,12 +7639,11 @@ def procesar_excel_proveedores_db(df):
                 pass
 
 
+from datetime import date
 import pandas as pd
 import pymysql
 import streamlit as st
-import streamlit as st
-import pandas as pd
-from datetime import date
+
 
 def renderizar_tab_asientos_ventas(db_connection):
     st.subheader("🤖 Asientos Automatizados - Libro de Ventas")
@@ -7667,6 +7666,7 @@ def renderizar_tab_asientos_ventas(db_connection):
     dbs_filtradas = []
     mapa_nombres_empresas = {}
 
+    conn_cc = None
     try:
         conn_cc = conectar_db("control_central") if "conectar_db" in globals() else db_connection
         with conn_cc.cursor(pymysql.cursors.DictCursor) as cursor_temp:
@@ -7714,6 +7714,12 @@ def renderizar_tab_asientos_ventas(db_connection):
             dbs_filtradas = [
                 db_asignada_usuario if db_asignada_usuario else "kingkingdirver_cad"
             ]
+    finally:
+        if conn_cc and conn_cc is not db_connection and hasattr(conn_cc, "close"):
+            try:
+                conn_cc.close()
+            except Exception:
+                pass
 
     if not dbs_filtradas:
         dbs_filtradas = [db_asignada_usuario] if db_asignada_usuario else ["kingdkingdirver_ca"]
@@ -7776,9 +7782,10 @@ def renderizar_tab_asientos_ventas(db_connection):
     # ----------------------------------------------------
     # CARGA DE PLAN DE CUENTAS
     # ----------------------------------------------------
-    conn_pc = conectar_db(db_segura) if "conectar_db" in globals() else db_connection
-    if conn_pc:
-        try:
+    conn_pc = None
+    try:
+        conn_pc = conectar_db(db_segura) if "conectar_db" in globals() else db_connection
+        if conn_pc:
             with conn_pc.cursor(pymysql.cursors.DictCursor) as cursor_opt:
                 cursor_opt.execute(
                     f"SELECT codigo, nombre, tipo FROM `{db_segura}`.plan_cuentas ORDER BY codigo ASC"
@@ -7809,31 +7816,47 @@ def renderizar_tab_asientos_ventas(db_connection):
                         "4.1.1.01.001": "Ventas de Servicios / Ingresos",
                         "2.1.2.01.001": "IVA Débito Fiscal",
                     }
-        except Exception as e:
-            st.warning(f"⚠️ Advertencia al consultar plan de cuentas: {e}. Usando cuentas predeterminadas.")
+        else:
             opciones_desplegable = ["1.1.2.01.001", "4.1.1.01.001", "2.1.2.01.001"]
             mapa_descripciones = {
                 "1.1.2.01.001": "Cuentas por Cobrar Comerciales",
                 "4.1.1.01.001": "Ventas de Servicios / Ingresos",
                 "2.1.2.01.001": "IVA Débito Fiscal",
             }
+    except Exception as e:
+        st.warning(f"⚠️ Advertencia al consultar plan de cuentas: {e}. Usando cuentas predeterminadas.")
+        opciones_desplegable = ["1.1.2.01.001", "4.1.1.01.001", "2.1.2.01.001"]
+        mapa_descripciones = {
+            "1.1.2.01.001": "Cuentas por Cobrar Comerciales",
+            "4.1.1.01.001": "Ventas de Servicios / Ingresos",
+            "2.1.2.01.001": "IVA Débito Fiscal",
+        }
+    finally:
+        if conn_pc and conn_pc is not db_connection and hasattr(conn_pc, "close"):
+            try:
+                conn_pc.close()
+            except Exception:
+                pass
 
     # ----------------------------------------------------
     # CARGAR CLIENTES COMERCIALES
     # ----------------------------------------------------
     mapa_clientes_rif = {}
+    conn_cli = None
     try:
-        with db_connection.cursor(pymysql.cursors.DictCursor) as cursor_cli:
-            cursor_cli.execute(
-                f"SELECT rif, codigo_cuenta, descripcion_cuenta FROM `{db_segura}`.clientes_comerciales"
-            )
-            clientes_registrados = cursor_cli.fetchall()
-            for cli in clientes_registrados:
-                rif_limpio = str(cli.get("rif", "")).strip().upper()
-                mapa_clientes_rif[rif_limpio] = {
-                    "codigo_cuenta": str(cli.get("codigo_cuenta", "")).strip(),
-                    "descripcion_cuenta": str(cli.get("descripcion_cuenta", "")).strip(),
-                }
+        conn_cli = conectar_db(db_segura) if "conectar_db" in globals() else db_connection
+        if conn_cli:
+            with conn_cli.cursor(pymysql.cursors.DictCursor) as cursor_cli:
+                cursor_cli.execute(
+                    f"SELECT rif, codigo_cuenta, descripcion_cuenta FROM `{db_segura}`.clientes_comerciales"
+                )
+                clientes_registrados = cursor_cli.fetchall()
+                for cli in clientes_registrados:
+                    rif_limpio = str(cli.get("rif", "")).strip().upper()
+                    mapa_clientes_rif[rif_limpio] = {
+                        "codigo_cuenta": str(cli.get("codigo_cuenta", "")).strip(),
+                        "descripcion_cuenta": str(cli.get("descripcion_cuenta", "")).strip(),
+                    }
     except Exception as e:
         st.warning(f"⚠️ No se pudo consultar la tabla `clientes_comerciales`: {e}")
 
