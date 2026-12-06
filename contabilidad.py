@@ -7848,17 +7848,33 @@ def renderizar_tab_asientos_ventas(db_connection):
         if conn_cli:
             with conn_cli.cursor(pymysql.cursors.DictCursor) as cursor_cli:
                 cursor_cli.execute(
-                    f"SELECT rif, codigo_cuenta, descripcion_cuenta FROM `{db_segura}`.clientes_comerciales"
+                    f"""
+                    SELECT rif, tipo_persona, razon_social, codigo_cuenta, descripcion_cuenta
+                    FROM `{db_segura}`.clientes_comerciales
+                    """
                 )
-                clientes_registrados = cursor_cli.fetchall()
+                clientes_registrados = cursor_cli.fetchall() or []
                 for cli in clientes_registrados:
-                    rif_limpio = str(cli.get("rif", "")).strip().upper()
-                    mapa_clientes_rif[rif_limpio] = {
-                        "codigo_cuenta": str(cli.get("codigo_cuenta", "")).strip(),
-                        "descripcion_cuenta": str(cli.get("descripcion_cuenta", "")).strip(),
+                    rif_raw = str(cli.get("rif", "") or "").strip().upper()
+                    rif_limpio = rif_raw.replace("-", "").replace(" ", "")
+                    info_cli = {
+                        "codigo_cuenta": str(cli.get("codigo_cuenta", "") or "").strip(),
+                        "descripcion_cuenta": str(cli.get("descripcion_cuenta", "") or "").strip(),
+                        "razon_social": str(cli.get("razon_social", "") or "").strip(),
+                        "tipo_persona": str(cli.get("tipo_persona", "") or "").strip(),
                     }
+                    if rif_raw:
+                        mapa_clientes_rif[rif_raw] = info_cli
+                    if rif_limpio:
+                        mapa_clientes_rif[rif_limpio] = info_cli
     except Exception as e:
         st.warning(f"⚠️ No se pudo consultar la tabla `clientes_comerciales`: {e}")
+    finally:
+        if conn_cli and conn_cli is not db_connection and hasattr(conn_cli, "close"):
+            try:
+                conn_cli.close()
+            except Exception:
+                pass
 
     # ----------------------------------------------------
     # FUNCIONES AUXILIARES DE LIMPIEZA
@@ -8040,7 +8056,8 @@ def renderizar_tab_asientos_ventas(db_connection):
 
                         # 2. Razón Social y RIF
                         razon_social = str(row[col_razon] if col_razon and pd.notna(row[col_razon]) else "Sin Nombre").strip()
-                        rif_cliente = str(row[col_rif] if col_rif and pd.notna(row[col_rif]) else "").strip().upper()
+                        rif_raw_fila = str(row[col_rif] if col_rif and pd.notna(row[col_rif]) else "").strip().upper()
+                        rif_norm_fila = rif_raw_fila.replace("-", "").replace(" ", "")
 
                         # 3. Número de Documento
                         nro_doc = ""
@@ -8077,8 +8094,8 @@ def renderizar_tab_asientos_ventas(db_connection):
                         opcion_cxc = default_opcion
                         descripcion_personalizada = f"Factura Venta {nro_doc} - {razon_social}"
 
-                        if rif_cliente in mapa_clientes_rif:
-                            info_cli = mapa_clientes_rif[rif_cliente]
+                        info_cli = mapa_clientes_rif.get(rif_raw_fila) or mapa_clientes_rif.get(rif_norm_fila)
+                        if info_cli:
                             if info_cli["codigo_cuenta"]:
                                 opcion_cxc = info_cli["codigo_cuenta"]
                             if info_cli["descripcion_cuenta"]:
@@ -8191,21 +8208,41 @@ def renderizar_tab_asientos_ventas(db_connection):
                     conn_cc_frame.ping(reconnect=True)
                 except Exception:
                     pass
-                with conn_cc_frame.cursor() as cur_cc:
+                with conn_cc_frame.cursor(pymysql.cursors.DictCursor) as cur_cc:
                     cur_cc.execute(
-                        f"SELECT codigo_cuenta, descripcion_cuenta, rif, razon_social FROM `{db_segura}`.clientes_comerciales"
+                        f"""
+                        SELECT codigo_cuenta, descripcion_cuenta, rif, razon_social
+                        FROM `{db_segura}`.clientes_comerciales
+                        """
                     )
                     filas_cc = cur_cc.fetchall() or []
                     for item in filas_cc:
-                        if isinstance(item, dict):
-                            lista_clientes_comerciales.append((
-                                item.get("codigo_cuenta", ""),
-                                item.get("descripcion_cuenta", ""),
-                                item.get("rif", ""),
-                                item.get("razon_social", ""),
-                            ))
-                        else:
-                            lista_clientes_comerciales.append(item)
+                        rif_raw = str(item.get("rif", "") or "").strip().upper()
+                        rif_limpio = rif_raw.replace("-", "").replace(" ", "")
+                        cod_cta = str(item.get("codigo_cuenta", "") or "").strip()
+                        desc_cta = str(item.get("descripcion_cuenta", "") or "").strip()
+                        razon_cli = str(item.get("razon_social", "") or "").strip()
+
+                        if rif_raw and rif_raw not in mapa_clientes_rif:
+                            mapa_clientes_rif[rif_raw] = {
+                                "codigo_cuenta": cod_cta,
+                                "descripcion_cuenta": desc_cta,
+                                "razon_social": razon_cli,
+                            }
+                        if rif_limpio and rif_limpio not in mapa_clientes_rif:
+                            mapa_clientes_rif[rif_limpio] = {
+                                "codigo_cuenta": cod_cta,
+                                "descripcion_cuenta": desc_cta,
+                                "razon_social": razon_cli,
+                            }
+
+                        lista_clientes_comerciales.append((
+                            cod_cta,
+                            desc_cta,
+                            rif_raw,
+                            rif_limpio,
+                            razon_cli,
+                        ))
         except Exception as e:
             st.warning(f"⚠️ Error cargando `clientes_comerciales` desde `{db_segura}`: {e}")
         finally:
@@ -8215,19 +8252,38 @@ def renderizar_tab_asientos_ventas(db_connection):
                 except Exception:
                     pass
 
-        def buscar_cliente_en_memoria(texto_fila):
+        def buscar_cliente_en_memoria(texto_fila, rif_fila=""):
+            rif_norm = str(rif_fila or "").strip().upper().replace("-", "").replace(" ", "")
+            if rif_norm and rif_norm in mapa_clientes_rif:
+                c_match = mapa_clientes_rif[rif_norm]
+                return (
+                    c_match.get("codigo_cuenta", ""),
+                    c_match.get("descripcion_cuenta") or c_match.get("razon_social", ""),
+                    c_match.get("rif") or rif_fila.strip().upper(),
+                )
+
             if not texto_fila or str(texto_fila).strip() in ["", "nan", "None"]:
                 return None, None, None
+
             texto_upper = str(texto_fila).upper()
-            for codigo_cta, desc_cta, rif_cli, razon in lista_clientes_comerciales:
-                if (razon and str(razon).upper() in texto_upper) or (desc_cta and str(desc_cta).upper() in texto_upper):
-                    return str(codigo_cta).strip(), str(desc_cta).strip(), str(rif_cli).strip()
+            texto_sin_guion = texto_upper.replace("-", "").replace(" ", "")
+            for codigo_cta, desc_cta, rif_raw, rif_limpio, razon in lista_clientes_comerciales:
+                if (
+                    (rif_raw and rif_raw in texto_upper)
+                    or (rif_limpio and rif_limpio in texto_sin_guion)
+                    or (razon and razon.upper() in texto_upper)
+                    or (desc_cta and desc_cta.upper() in texto_upper)
+                ):
+                    return codigo_cta, desc_cta or razon, rif_raw
             return None, None, None
 
         # 3. Asignación rápida de cuentas usando la búsqueda en memoria
         for idx in df_a_procesar.index:
             desc_actual = str(df_a_procesar.at[idx, "descripcion"]) if "descripcion" in df_a_procesar.columns else ""
-            cod_cliente, desc_cliente, rif_oficial = buscar_cliente_en_memoria(desc_actual)
+            match_rif = re.search(r"RIF:\s*([VJEGPC][-\s]?\d+[-\s]?\d?)", desc_actual.upper())
+            rif_extraido = match_rif.group(1) if match_rif else ""
+
+            cod_cliente, desc_cliente, rif_oficial = buscar_cliente_en_memoria(desc_actual, rif_extraido)
 
             haber_val = float(df_a_procesar.at[idx, "haber"]) if "haber" in df_a_procesar.columns else 0.0
             debe_val = float(df_a_procesar.at[idx, "debe"]) if "debe" in df_a_procesar.columns else 0.0
@@ -8301,7 +8357,7 @@ def renderizar_tab_asientos_ventas(db_connection):
             if codigo_puro == "4.1.1.01.001":
                 df_editado.at[idx, "cuenta_contable"] = "Ingresos Exento I.V.A."
             else:
-                df_editado.at[idx, "cuenta_contable"] = mapa_descripciones.get(codigo_actual, desc_cliente or "")
+                df_editado.at[idx, "cuenta_contable"] = mapa_descripciones.get(codigo_puro, "")
 
         st.session_state['df_asientos_proceso'] = df_editado
 
@@ -8327,24 +8383,31 @@ def renderizar_tab_asientos_ventas(db_connection):
         )
 
         if st.button("💾 Guardar Asientos de Ventas en el Libro Diario", key="btn_guardar_ventas_finales", use_container_width=False):
+            conn_save = conectar_db(db_segura) if "conectar_db" in globals() else db_connection
             try:
+                try:
+                    conn_save.ping(reconnect=True)
+                except Exception:
+                    pass
+
                 df_val = df_editado.copy()
                 df_val['fecha'] = pd.to_datetime(df_val['fecha'], errors='coerce')
                 anios_meses_excel = set((row['fecha'].year, row['fecha'].month) for _, row in df_val.iterrows() if pd.notnull(row['fecha']))
-                
+
                 bloqueo_detectado = False
                 mensaje_bloqueo = ""
-                
+
                 for anio, mes in anios_meses_excel:
                     try:
-                        with db_connection.cursor() as cur_check:
+                        with conn_save.cursor() as cur_check:
                             cur_check.execute(f"""
-                                SELECT COUNT(*) FROM `{db_segura}`.asientos_contables 
+                                SELECT COUNT(*) FROM `{db_segura}`.asientos_contables
                                 WHERE YEAR(fecha) = %s AND MONTH(fecha) = %s AND bloqueado = 1
                             """, (anio, mes))
                             res_bloqueo = cur_check.fetchone()
-                            
-                            if res_bloqueo and res_bloqueo[0] > 0:
+                            cnt_bloq = res_bloqueo[0] if not isinstance(res_bloqueo, dict) else next(iter(res_bloqueo.values()), 0)
+
+                            if cnt_bloq and cnt_bloq > 0:
                                 bloqueo_detectado = True
                                 mensaje_bloqueo = f"❌ **Operación Denegada**: El período correspondiente al mes **{mes:02d}/{anio}** se encuentra **CERRADO y BLOQUEADO**."
                                 break
@@ -8354,7 +8417,7 @@ def renderizar_tab_asientos_ventas(db_connection):
                 if bloqueo_detectado:
                     st.error(mensaje_bloqueo)
                 else:
-                    with db_connection.cursor() as cursor:
+                    with conn_save.cursor() as cursor:
                         # 1. Crear tabla de asientos contables si no existe
                         cursor.execute(f"""
                             CREATE TABLE IF NOT EXISTS `{db_segura}`.asientos_contables (
@@ -8370,7 +8433,7 @@ def renderizar_tab_asientos_ventas(db_connection):
                                 bloqueado TINYINT DEFAULT 0
                             );
                         """)
-                        
+
                         # 2. Crear tabla de órdenes de cobranza si no existe (con la estructura solicitada)
                         cursor.execute(f"""
                             CREATE TABLE IF NOT EXISTS `{db_segura}`.ordenes_cobranza (
@@ -8391,20 +8454,21 @@ def renderizar_tab_asientos_ventas(db_connection):
                                 fecha_registro TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                             );
                         """)
-                        
+
                         # 3. Preparar listas para inserción masiva
                         datos_asientos = []
                         datos_cobranzas = []
-                        
+
                         for _, row in df_editado.iterrows():
                             codigo_limpio = extraer_solo_codigo(row["plan_cuentas"])
                             fecha_str = str(row["fecha"]).split(" ")[0] if pd.notnull(row["fecha"]) else None
                             ref_val = str(row["referencia"]) if pd.notnull(row["referencia"]) else ""
-                            
+                            desc_fila = str(row["descripcion"]) if pd.notnull(row["descripcion"]) else ""
+
                             # Datos para Asientos Contables
                             datos_asientos.append((
                                 str(row["n_comprobante"]),
-                                str(row["descripcion"]),
+                                desc_fila,
                                 fecha_str,
                                 str(codigo_limpio),
                                 str(row["cuenta_contable"]),
@@ -8412,61 +8476,68 @@ def renderizar_tab_asientos_ventas(db_connection):
                                 float(row["debe"]),
                                 float(row["haber"])
                             ))
-                            
+
                             # Datos para Órdenes de Cobranza (Validando que las columnas existan en tu DataFrame de ventas)
-                            # Ajusta los nombres de las columnas del DataFrame de ventas si se llaman ligeramente diferente (ej. 'rif', 'base_imponible', etc.)
-                            rif_cli = str(row.get("rif", row.get("rif_cliente", "")))
-                            n_fact = str(row.get("n_factura", row.get("numero_factura", "")))
-                            n_ctrl = str(row.get("n_control", row.get("numero_control", "")))
+                            m_rif = re.search(r"RIF:\s*([VJEGPC][-\s]?\d+[-\s]?\d?)", desc_fila.upper())
+                            rif_cli = str(row.get("rif", row.get("rif_cliente", m_rif.group(1) if m_rif else ""))).strip().upper()
+                            n_fact = str(row.get("n_factura", row.get("numero_factura", ref_val))).strip()
+                            n_ctrl = str(row.get("n_control", row.get("numero_control", ""))).strip()
                             base_imp = float(row.get("base_imponible", 0.0))
                             m_exento = float(row.get("monto_exento", row.get("importe_exento", 0.0)))
-                            p_alic = float(row.get("porcentaje_alicuota", 16.0)) # Alicuota por defecto 16% o la que venga
+                            p_alic = float(row.get("porcentaje_alicuota", 16.0))
                             m_iva = float(row.get("monto_iva", row.get("iva_monto", 0.0)))
-                            m_bruto = float(row.get("monto_bruto", row.get("total_compras", row.get("total", 0.0))))
-                            
-                            datos_cobranzas.append((
-                                str(db_segura),
-                                rif_cli,
-                                n_fact,
-                                n_ctrl,
-                                fecha_str,
-                                base_imp,
-                                m_exento,
-                                p_alic,
-                                m_iva,
-                                m_bruto,
-                                'PENDIENTE' # Estado inicial por cobrar
-                            ))
-                        
+                            m_bruto = float(row.get("monto_bruto", row.get("total_compras", row.get("total", row["debe"]))))
+
+                            if float(row["debe"]) > 0:
+                                datos_cobranzas.append((
+                                    str(db_segura),
+                                    rif_cli,
+                                    n_fact,
+                                    n_ctrl,
+                                    fecha_str,
+                                    base_imp,
+                                    m_exento,
+                                    p_alic,
+                                    m_iva,
+                                    m_bruto,
+                                    'PENDIENTE'
+                                ))
+
                         # 4. Inserción de Asientos Contables
                         sql_insert_asientos = f"""
-                            INSERT INTO `{db_segura}`.asientos_contables 
+                            INSERT INTO `{db_segura}`.asientos_contables
                             (n_comprobante, descripcion, fecha, plan_cuentas, cuenta_contable, referencia, debe, haber, bloqueado)
                             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0)
                         """
                         cursor.executemany(sql_insert_asientos, datos_asientos)
-                        
-                        # 5. Inserción de Órdenes de Cobranza (Evitando duplicados exactos por factura y cliente si ya existían)
-                        sql_insert_cobranza = f"""
-                            INSERT INTO `{db_segura}`.ordenes_cobranza 
-                            (empresa_db, rif_cliente, n_factura, n_control, fecha_emision, base_imponible, monto_exento, porcentaje_alicuota, monto_iva, monto_bruto, estado_cobro)
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                            ON DUPLICATE KEY UPDATE 
-                                base_imponible = VALUES(base_imponible),
-                                monto_iva = VALUES(monto_iva),
-                                monto_bruto = VALUES(monto_bruto)
-                        """
-                        cursor.executemany(sql_insert_cobranza, datos_cobranzas)
-                        
-                        db_connection.commit()
-                        
-                        st.success(f"✅ ¡{len(datos_asientos)} asientos de ventas y sus órdenes de cobranza fueron guardados correctamente en `{db_segura}`!")
+
+                        # 5. Inserción de Órdenes de Cobranza
+                        if datos_cobranzas:
+                            sql_insert_cobranza = f"""
+                                INSERT INTO `{db_segura}`.ordenes_cobranza
+                                (empresa_db, rif_cliente, n_factura, n_control, fecha_emision, base_imponible, monto_exento, porcentaje_alicuota, monto_iva, monto_bruto, estado_cobro)
+                                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                ON DUPLICATE KEY UPDATE
+                                    base_imponible = VALUES(base_imponible),
+                                    monto_iva = VALUES(monto_iva),
+                                    monto_bruto = VALUES(monto_bruto)
+                            """
+                            cursor.executemany(sql_insert_cobranza, datos_cobranzas)
+
+                    conn_save.commit()
+
+                    st.success(f"✅ ¡{len(datos_asientos)} asientos de ventas y sus órdenes de cobranza fueron guardados correctamente en `{db_segura}`!")
 
             except Exception as db_err:
-                if hasattr(db_connection, 'rollback'):
-                    db_connection.rollback()
+                if hasattr(conn_save, 'rollback'):
+                    conn_save.rollback()
                 st.error(f"❌ Error crítico al guardar en MySQL: {str(db_err)}")
-
+            finally:
+                if conn_save and conn_save is not db_connection and hasattr(conn_save, "close"):
+                    try:
+                        conn_save.close()
+                    except Exception:
+                        pass
 
 
 def cobranzas_facutras(conn):
