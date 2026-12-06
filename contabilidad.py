@@ -7668,7 +7668,8 @@ def renderizar_tab_asientos_ventas(db_connection):
     mapa_nombres_empresas = {}
 
     try:
-        with db_connection.cursor(pymysql.cursors.DictCursor) as cursor_temp:
+        conn_cc = conectar_db("control_central") if "conectar_db" in globals() else db_connection
+        with conn_cc.cursor(pymysql.cursors.DictCursor) as cursor_temp:
             cursor_temp.execute(
                 "SELECT rol, db_nombre FROM control_central.usuarios WHERE usuario = %s",
                 (usuario_actual,),
@@ -7729,6 +7730,9 @@ def renderizar_tab_asientos_ventas(db_connection):
 
         index_default = 0
         for i, db_name in enumerate(dbs_filtradas):
+            if db_actual_sesion and db_name.lower() == db_actual_sesion.lower():
+                index_default = i
+                break
             if any(
                 k in str(st.session_state).lower()
                 and db_name.lower() in str(st.session_state[k]).lower()
@@ -7753,7 +7757,7 @@ def renderizar_tab_asientos_ventas(db_connection):
             key="select_db_admin_asientos_ventas",
         )
     else:
-        nombre_db_cliente = dbs_filtradas[0]
+        nombre_db_cliente = db_actual_sesion or dbs_filtradas[0]
         nombre_amigable = mapa_nombres_empresas.get(
             nombre_db_cliente, nombre_db_cliente
         )
@@ -7764,6 +7768,7 @@ def renderizar_tab_asientos_ventas(db_connection):
         return
 
     db_segura = str(nombre_db_cliente).strip()
+    st.session_state["DB_ACTUAL"] = db_segura
 
     mapa_descripciones = {}
     opciones_desplegable = []
@@ -7771,9 +7776,10 @@ def renderizar_tab_asientos_ventas(db_connection):
     # ----------------------------------------------------
     # CARGA DE PLAN DE CUENTAS
     # ----------------------------------------------------
-    if db_connection:
+    conn_pc = conectar_db(db_segura) if "conectar_db" in globals() else db_connection
+    if conn_pc:
         try:
-            with db_connection.cursor(pymysql.cursors.DictCursor) as cursor_opt:
+            with conn_pc.cursor(pymysql.cursors.DictCursor) as cursor_opt:
                 cursor_opt.execute(
                     f"SELECT codigo, nombre, tipo FROM `{db_segura}`.plan_cuentas ORDER BY codigo ASC"
                 )
