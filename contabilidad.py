@@ -19607,156 +19607,156 @@ elif opcion_menu == "📝 Asientos Contables":
             # TAB 2: IMPORTACIÓN EXCEL (Con tus funciones originales)
             # ==========================================
             with tab2:
-    st.markdown("### 📤 Cargar nuevos Asientos Contables")
-    archivo_excel = st.file_uploader("Seleccione el archivo .xlsx", type=["xlsx", "xls"], key="up_diario_tabs")
-    
-    if archivo_excel:
-        try:
-            # 1. Leer el Excel manteniendo todo como texto inicialmente
-            df_subido = pd.read_excel(archivo_excel, dtype=object)
-            
-            # 2. Sanitizar nombres de columnas base de forma segura
-            new_cols = []
-            seen = {}
-            for c in df_subido.columns:
-                c_str = str(c).strip().lower()
-                if not c_str or 'unnamed' in c_str:
-                    c_str = 'col_vacia'
-                if c_str in seen:
-                    seen[c_str] += 1
-                    c_str = f"{c_str}_{seen[c_str]}"
-                else:
-                    seen[c_str] = 0
-                new_cols.append(c_str)
-            df_subido.columns = new_cols
-
-            # 3. Mapeo único para evitar duplicados
-            rename_dict = {}
-            assigned_targets = set()
-            
-            for col in df_subido.columns:
-                col_clean = str(col)
-                target = None
+                st.markdown("### 📤 Cargar nuevos Asientos Contables")
+                archivo_excel = st.file_uploader("Seleccione el archivo .xlsx", type=["xlsx", "xls"], key="up_diario_tabs")
                 
-                if any(x in col_clean for x in ['comprobante', 'comp', 'n_comprobar']) and 'n_comprobante' not in assigned_targets:
-                    target = 'n_comprobante'
-                elif any(x in col_clean for x in ['descripcion', 'descripción', 'concepto', 'detalle']) and 'descripcion' not in assigned_targets:
-                    target = 'descripcion'
-                elif any(x in col_clean for x in ['fecha', 'fec']) and 'fecha' not in assigned_targets:
-                    target = 'fecha'
-                elif any(x in col_clean for x in ['plan', 'cuenta', 'cod', 'codigo', 'plan_de_cuen']) and 'nombre' not in col_clean and 'plan_cuentas' not in assigned_targets:
-                    target = 'plan_cuentas'
-                elif (any(x in col_clean for x in ['nombre', 'cuenta_contable']) or ('cuenta' in col_clean and 'contable' in col_clean)) and 'cuenta_contable' not in assigned_targets:
-                    target = 'cuenta_contable'
-                elif any(x in col_clean for x in ['referencia', 'ref', 'factura']) and 'referencia' not in assigned_targets:
-                    target = 'referencia'
-                elif any(x in col_clean for x in ['debe', 'debito', 'débito', 'cargo']) and 'debe' not in assigned_targets:
-                    target = 'debe'
-                elif any(x in col_clean for x in ['haber', 'credito', 'crédito', 'abono']) and 'haber' not in assigned_targets:
-                    target = 'haber'
-                
-                if target:
-                    rename_dict[col] = target
-                    assigned_targets.add(target)
-            
-            df_subido = df_subido.rename(columns=rename_dict)
-            df_subido = df_subido.loc[:, ~df_subido.columns.duplicated()]
-
-            # 4. Validar obligatoriamente la existencia de 'plan_cuentas'
-            if 'plan_cuentas' not in df_subido.columns:
-                st.error("❌ El archivo Excel no contiene una columna reconocible para el **Plan de Cuentas**. Verifica que la columna se llame 'plan_cuentas' o 'plan_de_cuentas'.")
-            else:
-                # 5. Formatear fecha
-                if 'fecha' in df_subido.columns:
-                    df_subido['fecha'] = pd.to_datetime(df_subido['fecha'], errors='coerce').dt.date
-                else:
-                    df_subido['fecha'] = date.today()
-
-                # 6. Procesar montos con tu función original parsear_monto_seguro
-                for col in ['debe', 'haber']:
-                    if col in df_subido.columns:
-                        df_subido[col] = df_subido[col].apply(parsear_monto_seguro)
-                    else:
-                        df_subido[col] = 0.0
-
-                # Asegurar campo bloqueado por defecto en 0
-                if 'bloqueado' not in df_subido.columns:
-                    df_subido['bloqueado'] = 0
-                else:
-                    df_subido['bloqueado'] = pd.to_numeric(df_subido['bloqueado'], errors='coerce').fillna(0).astype(int)
-
-                # 7. Limpieza absoluta de textos columna por columna
-                campos_texto = ['n_comprobante', 'descripcion', 'plan_cuentas', 'cuenta_contable', 'referencia']
-                for c in campos_texto:
-                    if c not in df_subido.columns:
-                        df_subido[c] = ""
-                    else:
-                        df_subido[c] = df_subido[c].apply(
-                            lambda x: "" if pd.isna(x) or str(x).lower().strip() in ['nan', 'none', 'nat', 'null', ''] 
-                            else str(x).strip()
-                        )
-
-                # 8. Vista previa usando tu función original formato_venezolano (sin 'bloqueado')
-                df_para_mostrar = df_subido.drop(columns=['bloqueado'], errors='ignore').copy()
-                for col in ['debe', 'haber']:
-                    if col in df_para_mostrar.columns:
-                        df_para_mostrar[col] = df_para_mostrar[col].apply(formato_venezolano)
-
-                if 'debe' in df_para_mostrar.columns and 'haber' in df_para_mostrar.columns:
-                    df_para_mostrar = df_para_mostrar.rename(columns={'debe': 'débito', 'haber': 'crédito'})
-
-                st.write("### ✅ Vista previa directa del Excel (Estructura Contable):")
-                st.dataframe(df_para_mostrar, hide_index=True, use_container_width=True)
-
-                # 9. Botón de confirmación para insertar directamente a la BD
-                if st.button("🚀 Confirmar e Importar al Diario", use_container_width=True, key="btn_conf_import_diario"):
-                    conn_imp = None
+                if archivo_excel:
                     try:
-                        with st.spinner(f"Subiendo datos a la base: {db_actual}..."):
-                            conn_imp = conectar_db(db_actual)
-                            if conn_imp:
-                                with conn_imp.cursor() as cursor:
-                                    query_insert = """
-                                        INSERT INTO asientos_contables (
-                                            n_comprobante, descripcion, fecha, plan_cuentas, 
-                                            cuenta_contable, referencia, debe, haber
-                                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                                    """
-                                    
-                                    for _, row in df_subido.iterrows():
-                                        comp = row.get('n_comprobante', '')
-                                        desc = row.get('descripcion', '')
-                                        fec = row.get('fecha', date.today())
-                                        plan = row.get('plan_cuentas', '')
-                                        cta = row.get('cuenta_contable', '')
-                                        ref = row.get('referencia', '')
-                                        deb = row.get('debe', 0.0)
-                                        hab = row.get('haber', 0.0)
-
-                                        cursor.execute(query_insert, (
-                                            str(comp.iloc[0] if hasattr(comp, 'iloc') else comp),
-                                            str(desc.iloc[0] if hasattr(desc, 'iloc') else desc),
-                                            str(fec.iloc[0] if hasattr(fec, 'iloc') else fec),
-                                            str(plan.iloc[0] if hasattr(plan, 'iloc') else plan),
-                                            str(cta.iloc[0] if hasattr(cta, 'iloc') else cta),
-                                            str(ref.iloc[0] if hasattr(ref, 'iloc') else ref),
-                                            float(deb.iloc[0] if hasattr(deb, 'iloc') else deb),
-                                            float(hab.iloc[0] if hasattr(hab, 'iloc') else hab),
-                                        ))
-                                    conn_imp.commit()
-
-                                st.balloons()
-                                st.success(f"✅ ¡Asientos procesados y cargados con éxito desde el Excel en {db_actual}!")
+                        # 1. Leer el Excel manteniendo todo como texto inicialmente
+                        df_subido = pd.read_excel(archivo_excel, dtype=object)
+                        
+                        # 2. Sanitizar nombres de columnas base de forma segura
+                        new_cols = []
+                        seen = {}
+                        for c in df_subido.columns:
+                            c_str = str(c).strip().lower()
+                            if not c_str or 'unnamed' in c_str:
+                                c_str = 'col_vacia'
+                            if c_str in seen:
+                                seen[c_str] += 1
+                                c_str = f"{c_str}_{seen[c_str]}"
                             else:
-                                st.error("❌ No se pudo conectar a la base de datos de la empresa.")
-                    except Exception as e:
-                        st.error(f"Error crítico en la inserción: {e}")
-                    finally:
-                        try:
-                            if conn_imp and hasattr(conn_imp, 'close'):
-                                conn_imp.close()
-                        except Exception:
-                            pass
+                                seen[c_str] = 0
+                            new_cols.append(c_str)
+                        df_subido.columns = new_cols
+
+                        # 3. Mapeo único para evitar duplicados
+                        rename_dict = {}
+                        assigned_targets = set()
+                        
+                        for col in df_subido.columns:
+                            col_clean = str(col)
+                            target = None
+                            
+                            if any(x in col_clean for x in ['comprobante', 'comp', 'n_comprobar']) and 'n_comprobante' not in assigned_targets:
+                                target = 'n_comprobante'
+                            elif any(x in col_clean for x in ['descripcion', 'descripción', 'concepto', 'detalle']) and 'descripcion' not in assigned_targets:
+                                target = 'descripcion'
+                            elif any(x in col_clean for x in ['fecha', 'fec']) and 'fecha' not in assigned_targets:
+                                target = 'fecha'
+                            elif any(x in col_clean for x in ['plan', 'cuenta', 'cod', 'codigo', 'plan_de_cuen']) and 'nombre' not in col_clean and 'plan_cuentas' not in assigned_targets:
+                                target = 'plan_cuentas'
+                            elif (any(x in col_clean for x in ['nombre', 'cuenta_contable']) or ('cuenta' in col_clean and 'contable' in col_clean)) and 'cuenta_contable' not in assigned_targets:
+                                target = 'cuenta_contable'
+                            elif any(x in col_clean for x in ['referencia', 'ref', 'factura']) and 'referencia' not in assigned_targets:
+                                target = 'referencia'
+                            elif any(x in col_clean for x in ['debe', 'debito', 'débito', 'cargo']) and 'debe' not in assigned_targets:
+                                target = 'debe'
+                            elif any(x in col_clean for x in ['haber', 'credito', 'crédito', 'abono']) and 'haber' not in assigned_targets:
+                                target = 'haber'
+                            
+                            if target:
+                                rename_dict[col] = target
+                                assigned_targets.add(target)
+                        
+                        df_subido = df_subido.rename(columns=rename_dict)
+                        df_subido = df_subido.loc[:, ~df_subido.columns.duplicated()]
+
+                        # 4. Validar obligatoriamente la existencia de 'plan_cuentas'
+                        if 'plan_cuentas' not in df_subido.columns:
+                            st.error("❌ El archivo Excel no contiene una columna reconocible para el **Plan de Cuentas**. Verifica que la columna se llame 'plan_cuentas' o 'plan_de_cuentas'.")
+                        else:
+                            # 5. Formatear fecha
+                            if 'fecha' in df_subido.columns:
+                                df_subido['fecha'] = pd.to_datetime(df_subido['fecha'], errors='coerce').dt.date
+                            else:
+                                df_subido['fecha'] = date.today()
+
+                            # 6. Procesar montos con tu función original parsear_monto_seguro
+                            for col in ['debe', 'haber']:
+                                if col in df_subido.columns:
+                                    df_subido[col] = df_subido[col].apply(parsear_monto_seguro)
+                                else:
+                                    df_subido[col] = 0.0
+
+                            # Asegurar campo bloqueado por defecto en 0
+                            if 'bloqueado' not in df_subido.columns:
+                                df_subido['bloqueado'] = 0
+                            else:
+                                df_subido['bloqueado'] = pd.to_numeric(df_subido['bloqueado'], errors='coerce').fillna(0).astype(int)
+
+                            # 7. Limpieza absoluta de textos columna por columna
+                            campos_texto = ['n_comprobante', 'descripcion', 'plan_cuentas', 'cuenta_contable', 'referencia']
+                            for c in campos_texto:
+                                if c not in df_subido.columns:
+                                    df_subido[c] = ""
+                                else:
+                                    df_subido[c] = df_subido[c].apply(
+                                        lambda x: "" if pd.isna(x) or str(x).lower().strip() in ['nan', 'none', 'nat', 'null', ''] 
+                                        else str(x).strip()
+                                    )
+
+                            # 8. Vista previa usando tu función original formato_venezolano (sin 'bloqueado')
+                            df_para_mostrar = df_subido.drop(columns=['bloqueado'], errors='ignore').copy()
+                            for col in ['debe', 'haber']:
+                                if col in df_para_mostrar.columns:
+                                    df_para_mostrar[col] = df_para_mostrar[col].apply(formato_venezolano)
+
+                            if 'debe' in df_para_mostrar.columns and 'haber' in df_para_mostrar.columns:
+                                df_para_mostrar = df_para_mostrar.rename(columns={'debe': 'débito', 'haber': 'crédito'})
+
+                            st.write("### ✅ Vista previa directa del Excel (Estructura Contable):")
+                            st.dataframe(df_para_mostrar, hide_index=True, use_container_width=True)
+
+                            # 9. Botón de confirmación para insertar directamente a la BD
+                            if st.button("🚀 Confirmar e Importar al Diario", use_container_width=True, key="btn_conf_import_diario"):
+                                conn_imp = None
+                                try:
+                                    with st.spinner(f"Subiendo datos a la base: {db_actual}..."):
+                                        conn_imp = conectar_db(db_actual)
+                                        if conn_imp:
+                                            with conn_imp.cursor() as cursor:
+                                                query_insert = """
+                                                    INSERT INTO asientos_contables (
+                                                        n_comprobante, descripcion, fecha, plan_cuentas, 
+                                                        cuenta_contable, referencia, debe, haber
+                                                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                                                """
+                                                
+                                                for _, row in df_subido.iterrows():
+                                                    comp = row.get('n_comprobante', '')
+                                                    desc = row.get('descripcion', '')
+                                                    fec = row.get('fecha', date.today())
+                                                    plan = row.get('plan_cuentas', '')
+                                                    cta = row.get('cuenta_contable', '')
+                                                    ref = row.get('referencia', '')
+                                                    deb = row.get('debe', 0.0)
+                                                    hab = row.get('haber', 0.0)
+
+                                                    cursor.execute(query_insert, (
+                                                        str(comp.iloc[0] if hasattr(comp, 'iloc') else comp),
+                                                        str(desc.iloc[0] if hasattr(desc, 'iloc') else desc),
+                                                        str(fec.iloc[0] if hasattr(fec, 'iloc') else fec),
+                                                        str(plan.iloc[0] if hasattr(plan, 'iloc') else plan),
+                                                        str(cta.iloc[0] if hasattr(cta, 'iloc') else cta),
+                                                        str(ref.iloc[0] if hasattr(ref, 'iloc') else ref),
+                                                        float(deb.iloc[0] if hasattr(deb, 'iloc') else deb),
+                                                        float(hab.iloc[0] if hasattr(hab, 'iloc') else hab),
+                                                    ))
+                                                conn_imp.commit()
+
+                                            st.balloons()
+                                            st.success(f"✅ ¡Asientos procesados y cargados con éxito desde el Excel en {db_actual}!")
+                                        else:
+                                            st.error("❌ No se pudo conectar a la base de datos de la empresa.")
+                                except Exception as e:
+                                    st.error(f"Error crítico en la inserción: {e}")
+                                finally:
+                                    try:
+                                        if conn_imp and hasattr(conn_imp, 'close'):
+                                            conn_imp.close()
+                                    except Exception:
+                                        pass
                                         
                     except Exception as e:
                         st.error(f"Error al procesar el archivo Excel: {e}")
