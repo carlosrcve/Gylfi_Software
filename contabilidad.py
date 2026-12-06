@@ -19160,59 +19160,143 @@ elif opcion_menu == "📝 Asientos Contables":
             # ==========================================
             # TAB 1: CONSULTA, CREACIÓN Y ELIMINACIÓN
             # ==========================================
+            @st.cache_data(ttl=300, show_spinner=False)
+            def _cargar_catalogo_cuentas_diario(db_name: str):
+                conn = None
+                try:
+                    conn = conectar_db(db_name) if db_name else None
+                    if not conn:
+                        return [("1.1.1.01.001", "Caja Chica"), ("1.1.1.02.001", "Banco Banesco")]
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT codigo, nombre FROM plan_cuentas WHERE tipo = 'Detalle' ORDER BY codigo")
+                        rows = cur.fetchall()
+                        return [(str(c).strip(), str(n).strip()) for c, n in rows] if rows else []
+                except Exception:
+                    return [("1.1.1.01.001", "Caja Chica"), ("1.1.1.02.001", "Banco Banesco")]
+                finally:
+                    if conn and hasattr(conn, "close"):
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+
+
+            @st.cache_data(ttl=120, show_spinner=False)
+            def _consultar_asientos_rango_cached(db_name: str, f_ini_str: str, f_fin_str: str) -> pd.DataFrame:
+                conn = None
+                try:
+                    conn = conectar_db(db_name)
+                    if not conn:
+                        return pd.DataFrame()
+                    query = """
+                        SELECT id, n_comprobante, descripcion, fecha, plan_cuentas, cuenta_contable, referencia, debe, haber
+                        FROM asientos_contables
+                        WHERE fecha BETWEEN %s AND %s
+                        ORDER BY fecha, n_comprobante, id
+                    """
+                    return pd.read_sql(query, conn, params=(f_ini_str, f_fin_str))
+                finally:
+                    if conn and hasattr(conn, "close"):
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+
+
+            @st.cache_data(ttl=120, show_spinner=False)
+            def _listar_comprobantes_rango_cached(db_name: str, f_ini_str: str, f_fin_str: str) -> list:
+                conn = None
+                try:
+                    conn = conectar_db(db_name)
+                    if not conn:
+                        return []
+                    query = """
+                        SELECT DISTINCT n_comprobante
+                        FROM asientos_contables
+                        WHERE fecha BETWEEN %s AND %s
+                        ORDER BY n_comprobante
+                    """
+                    df_c = pd.read_sql(query, conn, params=(f_ini_str, f_fin_str))
+                    return df_c["n_comprobante"].tolist() if not df_c.empty else []
+                finally:
+                    if conn and hasattr(conn, "close"):
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+
+
+            @st.cache_data(ttl=120, show_spinner=False)
+            def _consultar_asientos_comprobante_cached(db_name: str, n_comp: str) -> pd.DataFrame:
+                conn = None
+                try:
+                    conn = conectar_db(db_name)
+                    if not conn:
+                        return pd.DataFrame()
+                    query = """
+                        SELECT id, n_comprobante, descripcion, fecha, plan_cuentas, cuenta_contable, referencia, debe, haber
+                        FROM asientos_contables
+                        WHERE n_comprobante = %s
+                        ORDER BY id
+                    """
+                    return pd.read_sql(query, conn, params=(str(n_comp),))
+                finally:
+                    if conn and hasattr(conn, "close"):
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+
+
+            @st.cache_data(show_spinner=False)
+            def _generar_excel_diario_bytes(df_export: pd.DataFrame) -> bytes:
+                buf = io.BytesIO()
+                with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+                    df_export.to_excel(writer, index=False, sheet_name="Libro Diario")
+                return buf.getvalue()
+
+
             with tab1:
+                db_target = db_actual if "db_actual" in locals() and db_actual else ""
+
                 accion_diario = st.selectbox(
                     "Seleccione la operación a realizar:",
                     ["🔍 Consultar y Modificar Asientos", "➕ Agregar Nuevo Asiento", "🗑️ Eliminar Comprobante Contable"],
                     key="select_accion_diario"
                 )
-                
+
                 st.divider()
 
                 if accion_diario == "🔍 Consultar y Modificar Asientos":
                     st.subheader("Consulta y Modificación de Asientos Contables")
-                    
-                    # ---------------------------------------------------------
-                    # 0. CARGAR CATÁLOGO DE CUENTAS DE LA BD PARA EL SELECTBOX
-                    # ---------------------------------------------------------
-                    try:
-                        conn_act = conectar_db(db_actual) if 'db_actual' in locals() and db_actual else conn_general
-                        with conn_act.cursor() as cur_pc:
-                            cur_pc.execute("SELECT codigo, nombre FROM plan_cuentas WHERE tipo = 'Detalle' ORDER BY codigo")
-                            cuentas_db = cur_pc.fetchall()
-                    except Exception:
-                        cuentas_db = [("1.1.1.01.001", "Caja Chica"), ("1.1.1.02.001", "Banco Banesco")]
 
-                    opciones_cuentas = [f"{str(cod).strip()} - {str(nom).strip()}" for cod, nom in cuentas_db]
-                    dict_nombres_cuentas = {str(cod).strip(): str(nom).strip() for cod, nom in cuentas_db}
+                    cuentas_db = _cargar_catalogo_cuentas_diario(db_target)
+                    opciones_cuentas = [f"{cod} - {nom}" for cod, nom in cuentas_db]
+                    dict_nombres_cuentas = dict(cuentas_db)
+                    dict_codigo_a_opcion = {cod: f"{cod} - {nom}" for cod, nom in cuentas_db}
 
                     modo_busqueda = st.radio(
-                        "Filtrar asientos contables por:", 
-                        ["📅 Rango de Fechas", "🔢 Número de Comprobante"], 
+                        "Filtrar asientos contables por:",
+                        ["📅 Rango de Fechas", "🔢 Número de Comprobante"],
                         horizontal=True,
                         key="radio_modo_busqueda_unificado"
                     )
 
                     df_diario = None
-
                     try:
                         if modo_busqueda == "📅 Rango de Fechas":
                             col1, col2 = st.columns(2)
                             with col1:
-                                f_inicio = st.date_input("Fecha Inicio", key="f_inicio_mod") 
+                                f_inicio = st.date_input("Fecha Inicio", key="f_inicio_mod")
                             with col2:
                                 f_fin = st.date_input("Fecha Fin", key="f_fin_mod")
-                            
+
                             if f_inicio > f_fin:
                                 st.warning("⚠️ La fecha de inicio no puede ser mayor que la fecha fin.")
                             else:
-                                query = """
-                                    SELECT id, n_comprobante, descripcion, fecha, plan_cuentas, cuenta_contable, referencia, debe, haber 
-                                    FROM asientos_contables 
-                                    WHERE fecha BETWEEN %s AND %s 
-                                    ORDER BY fecha, n_comprobante, id
-                                """
-                                df_diario = pd.read_sql(query, conn_act, params=(f_inicio.strftime('%Y-%m-%d'), f_fin.strftime('%Y-%m-%d')))
+                                df_diario = _consultar_asientos_rango_cached(
+                                    db_target, f_inicio.strftime("%Y-%m-%d"), f_fin.strftime("%Y-%m-%d")
+                                ).copy()
                         else:
                             col_d1, col_d2 = st.columns(2)
                             with col_d1:
@@ -19220,49 +19304,32 @@ elif opcion_menu == "📝 Asientos Contables":
                             with col_d2:
                                 fec_hasta = st.date_input("Fecha Hasta (para buscar)", key="nc_hasta")
 
-                            query_compps = """
-                                SELECT DISTINCT n_comprobante 
-                                FROM asientos_contables 
-                                WHERE fecha BETWEEN %s AND %s 
-                                ORDER BY n_comprobante
-                            """
-                            df_compps = pd.read_sql(query_compps, conn_act, params=(fec_inicio.strftime('%Y-%m-%d'), fec_hasta.strftime('%Y-%m-%d')))
+                            lista_comprobantes = _listar_comprobantes_rango_cached(
+                                db_target, fec_inicio.strftime("%Y-%m-%d"), fec_hasta.strftime("%Y-%m-%d")
+                            )
 
-                            if not df_compps.empty:
-                                lista_comprobantes = df_compps['n_comprobante'].tolist()
-                                comp_seleccionado = st.selectbox("Seleccione el comprobante asociado:", lista_comprobantes, key="select_n_comp_exacto")
+                            if lista_comprobantes:
+                                comp_seleccionado = st.selectbox(
+                                    "Seleccione el comprobante asociado:", lista_comprobantes, key="select_n_comp_exacto"
+                                )
                                 if comp_seleccionado:
-                                    query = """
-                                        SELECT id, n_comprobante, descripcion, fecha, plan_cuentas, cuenta_contable, referencia, debe, haber 
-                                        FROM asientos_contables 
-                                        WHERE n_comprobante = %s 
-                                        ORDER BY id
-                                    """
-                                    df_diario = pd.read_sql(query, conn_act, params=(str(comp_seleccionado),))
+                                    df_diario = _consultar_asientos_comprobante_cached(db_target, str(comp_seleccionado)).copy()
                             else:
                                 st.warning("⚠️ No se encontraron comprobantes registrados en el rango seleccionado.")
                     except Exception as e:
                         st.error(f"❌ Error al consultar los registros: {e}")
 
                     if df_diario is not None and not df_diario.empty:
-                        # 1. Normalizar minúsculas y tipos de datos estrictos para st.data_editor
                         df_diario.columns = [str(c).strip().lower() for c in df_diario.columns]
-                        
-                        if 'plan_cuentas' not in df_diario.columns:
-                            df_diario['plan_cuentas'] = ""
+                        if "plan_cuentas" not in df_diario.columns:
+                            df_diario["plan_cuentas"] = ""
 
-                        # 🌟 SOLUCIÓN AL ERROR: Convertir fecha a datetime.date y montos a float
-                        df_diario['fecha'] = pd.to_datetime(df_diario['fecha'], errors='coerce').dt.date
-                        df_diario['debe'] = pd.to_numeric(df_diario['debe'], errors='coerce').fillna(0.0)
-                        df_diario['haber'] = pd.to_numeric(df_diario['haber'], errors='coerce').fillna(0.0)
+                        df_diario["fecha"] = pd.to_datetime(df_diario["fecha"], errors="coerce").dt.date
+                        df_diario["debe"] = pd.to_numeric(df_diario["debe"], errors="coerce").fillna(0.0)
+                        df_diario["haber"] = pd.to_numeric(df_diario["haber"], errors="coerce").fillna(0.0)
 
-                        def formatear_plan_cuentas(cod_raw):
-                            cod_clean = str(cod_raw).strip()
-                            if cod_clean in dict_nombres_cuentas:
-                                return f"{cod_clean} - {dict_nombres_cuentas[cod_clean]}"
-                            return cod_clean
-
-                        df_diario['plan_cuentas'] = df_diario['plan_cuentas'].fillna("").apply(formatear_plan_cuentas)
+                        cods_clean = df_diario["plan_cuentas"].fillna("").astype(str).str.strip()
+                        df_diario["plan_cuentas"] = cods_clean.map(dict_codigo_a_opcion).fillna(cods_clean)
 
                         st.info(f"Mostrando {len(df_diario)} registros para editar.")
 
@@ -19271,78 +19338,64 @@ elif opcion_menu == "📝 Asientos Contables":
                             "n_comprobante": st.column_config.TextColumn("Comprobante"),
                             "fecha": st.column_config.DateColumn("Fecha", format="YYYY-MM-DD"),
                             "descripcion": st.column_config.TextColumn("Descripción"),
-                            "plan_cuentas": st.column_config.SelectboxColumn("Plan Cuentas", options=opciones_cuentas, required=True),        
-                            "cuenta_contable": st.column_config.TextColumn("Cuenta Contable", disabled=True, help="Se actualiza automáticamente al guardar o elegir cuenta"), 
+                            "plan_cuentas": st.column_config.SelectboxColumn("Plan Cuentas", options=opciones_cuentas, required=True),
+                            "cuenta_contable": st.column_config.TextColumn("Cuenta Contable", disabled=True, help="Se actualiza automáticamente al guardar o elegir cuenta"),
                             "referencia": st.column_config.TextColumn("Referencia"),
                             "debe": st.column_config.NumberColumn("Debe", format="%,.2f", min_value=0.0),
-                            "haber": st.column_config.NumberColumn("Haber", format="%,.2f", min_value=0.0)
+                            "haber": st.column_config.NumberColumn("Haber", format="%,.2f", min_value=0.0),
                         }
 
                         df_editado = st.data_editor(
-                            df_diario, 
-                            use_container_width=True, 
+                            df_diario,
+                            use_container_width=True,
                             hide_index=True,
                             num_rows="dynamic",
                             key="editor_diario_mod_dinamico",
-                            column_config=column_config_dict
+                            column_config=column_config_dict,
                         )
 
-                        # Sincronizar automáticamente la descripción de cuenta según el código elegido en plan_cuentas
-                        if not df_editado.empty and 'plan_cuentas' in df_editado.columns:
-                            def sincronizar_nombre_cuenta(val_plan):
-                                val_str = str(val_plan).strip()
-                                cod_puro = val_str.split(" - ")[0].strip() if " - " in val_str else val_str
-                                return dict_nombres_cuentas.get(cod_puro, "")
-                            
-                            df_editado['cuenta_contable'] = df_editado['plan_cuentas'].apply(sincronizar_nombre_cuenta)
+                        # Sincronización vectorizada de cuenta_contable
+                        if not df_editado.empty and "plan_cuentas" in df_editado.columns:
+                            cod_puro_ser = df_editado["plan_cuentas"].fillna("").astype(str).str.split(" - ").str[0].str.strip()
+                            df_editado["cuenta_contable"] = cod_puro_ser.map(dict_nombres_cuentas).fillna("")
+                        else:
+                            cod_puro_ser = pd.Series(dtype=str)
+
+                        t_debe_val = float(pd.to_numeric(df_editado["debe"], errors="coerce").fillna(0.0).sum())
+                        t_haber_val = float(pd.to_numeric(df_editado["haber"], errors="coerce").fillna(0.0).sum())
+                        dif = abs(t_debe_val - t_haber_val)
 
                         if st.button("💾 Guardar Cambios", key="btn_guardar_cambios", type="primary"):
                             try:
-                                t_debe_val = pd.to_numeric(df_editado['debe'], errors='coerce').fillna(0.0).sum()
-                                t_haber_val = pd.to_numeric(df_editado['haber'], errors='coerce').fillna(0.0).sum()
-
-                                if abs(t_debe_val - t_haber_val) >= 0.01:
+                                if dif >= 0.01:
                                     st.error(f"❌ El asiento no cuadra. Debe: {formato_contable(t_debe_val)} | Haber: {formato_contable(t_haber_val)}")
                                 else:
                                     df_guardar = df_editado.copy()
-                                    df_guardar['plan_cuentas'] = df_guardar['plan_cuentas'].astype(str).apply(
-                                        lambda x: x.split(" - ")[0].strip() if " - " in x else x.strip()
-                                    )
-                                    df_guardar['fecha'] = df_guardar['fecha'].astype(str)
-                                    
-                                    exito = actualizar_libro_diario_en_db(db_actual, df_guardar)
+                                    df_guardar["plan_cuentas"] = cod_puro_ser
+                                    df_guardar["fecha"] = df_guardar["fecha"].astype(str)
+
+                                    exito = actualizar_libro_diario_en_db(db_target, df_guardar)
                                     if exito:
+                                        st.cache_data.clear()
                                         st.success("¡Registros actualizados correctamente en la base de datos!")
                                         st.balloons()
-                                        time.sleep(1)
                                         st.rerun()
                                     else:
                                         st.error("Error al guardar en la base de datos.")
                             except Exception as e:
                                 st.error(f"Error técnico: {str(e)}")
 
-                        # --- BLOQUE DE EXPORTACIÓN A EXCEL CON DESCRIPCIÓN ---
+                        # Exportación vectorizada y cacheada a Excel
                         df_excel = df_editado.copy()
-
                         if "descripcion" not in df_excel.columns:
                             df_excel["descripcion"] = ""
                         df_excel["descripcion"] = df_excel["descripcion"].fillna("").astype(str)
-
                         if "plan_cuentas" in df_excel.columns:
-                            df_excel["plan_cuentas"] = df_excel["plan_cuentas"].astype(str).apply(
-                                lambda x: x.split(" - ")[0].strip() if " - " in x else x.strip()
-                            )
+                            df_excel["plan_cuentas"] = cod_puro_ser
 
                         columnas_orden = [
-                            "id",
-                            "n_comprobante",
-                            "fecha",
-                            "descripcion",
-                            "plan_cuentas",
-                            "cuenta_contable",
-                            "referencia",
-                            "debe",
-                            "haber",
+                            "id", "n_comprobante", "fecha", "descripcion",
+                            "plan_cuentas", "cuenta_contable", "referencia", "debe", "haber"
                         ]
                         df_excel = df_excel[[c for c in columnas_orden if c in df_excel.columns]].rename(columns={
                             "id": "ID",
@@ -19356,45 +19409,29 @@ elif opcion_menu == "📝 Asientos Contables":
                             "haber": "Haber",
                         })
 
-                        buffer_excel = io.BytesIO()
-                        with pd.ExcelWriter(buffer_excel, engine="openpyxl") as writer:
-                            df_excel.to_excel(writer, index=False, sheet_name="Libro Diario")
-
                         st.download_button(
                             label="📥 Descargar Datos Visualizados",
-                            data=buffer_excel.getvalue(),
+                            data=_generar_excel_diario_bytes(df_excel),
                             file_name="Libro_Diario_Filtrado.xlsx",
                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            key="btn_descargar_diario_excel"
+                            key="btn_descargar_diario_excel",
                         )
-                        
-                        t_debe = pd.to_numeric(df_editado['debe'], errors='coerce').sum()
-                        t_haber = pd.to_numeric(df_editado['haber'], errors='coerce').sum()
-                        
+
                         st.divider()
                         c1, c2, c3 = st.columns(3)
-                        c1.metric("TOTAL DEBE", formato_contable(t_debe))
-                        c2.metric("TOTAL HABER", formato_contable(t_haber))
-                        
-                        dif = abs(t_debe - t_haber)
+                        c1.metric("TOTAL DEBE", formato_contable(t_debe_val))
+                        c2.metric("TOTAL HABER", formato_contable(t_haber_val))
                         if dif < 0.01:
                             c3.success("✅ DIARIO CUADRADO")
                         else:
-                            c3.error(f"❌ DESCUADRE: {formato_contable(t_debe - t_haber)}")
+                            c3.error(f"❌ DESCUADRE: {formato_contable(t_debe_val - t_haber_val)}")
 
                 elif accion_diario == "➕ Agregar Nuevo Asiento":
                     st.subheader("Registro de Nuevo Comprobante Contable")
 
-                    try:
-                        conn_act = conectar_db(db_actual) if 'db_actual' in locals() and db_actual else conn_general
-                        with conn_act.cursor() as cur_pc:
-                            cur_pc.execute("SELECT codigo, nombre FROM plan_cuentas WHERE tipo = 'Detalle' ORDER BY codigo")
-                            cuentas_db = cur_pc.fetchall()
-                    except Exception:
-                        cuentas_db = [("1.1.1.01.001", "Caja Chica"), ("1.1.1.02.001", "Banco Banesco")]
-
+                    cuentas_db = _cargar_catalogo_cuentas_diario(db_target)
                     opciones_cuentas = [f"{cod} - {nom}" for cod, nom in cuentas_db]
-                    dict_nombres_cuentas = {str(cod).strip(): nom for cod, nom in cuentas_db}
+                    dict_nombres_cuentas = dict(cuentas_db)
 
                     col_f1, col_f2 = st.columns(2)
                     with col_f1:
@@ -19410,40 +19447,39 @@ elif opcion_menu == "📝 Asientos Contables":
                         val_inicial = opciones_cuentas[0] if opciones_cuentas else ""
                         cod_inicial = val_inicial.split(" - ")[0].strip() if val_inicial else ""
                         desc_inicial = dict_nombres_cuentas.get(cod_inicial, "") if opciones_cuentas else ""
-                        
+
                         st.session_state["df_asiento_actual"] = pd.DataFrame([
                             {
-                                "plan_cuentas": val_inicial, 
-                                "cuenta_contable": desc_inicial, 
-                                "referencia": "", 
-                                "debe": 0.0, 
-                                "haber": 0.0
+                                "plan_cuentas": val_inicial,
+                                "cuenta_contable": desc_inicial,
+                                "referencia": "",
+                                "debe": 0.0,
+                                "haber": 0.0,
                             }
                         ])
 
                     def procesar_cambios_editor():
                         estado_editor = st.session_state.get("editor_asiento_interactivo", {})
                         df_actual_edit = st.session_state["df_asiento_actual"]
-                        
+
                         if isinstance(estado_editor, dict) and "edited_rows" in estado_editor:
                             for idx_str, cambios in estado_editor["edited_rows"].items():
                                 idx = int(idx_str)
-                                for col, val in cambios.items():
-                                    if idx < len(df_actual_edit):
+                                if idx < len(df_actual_edit):
+                                    for col, val in cambios.items():
                                         df_actual_edit.at[idx, col] = val
 
                         if isinstance(estado_editor, dict) and "added_rows" in estado_editor:
+                            nuevas = []
                             for nueva_fila in estado_editor["added_rows"]:
                                 if not nueva_fila.get("plan_cuentas") and opciones_cuentas:
                                     nueva_fila["plan_cuentas"] = opciones_cuentas[0]
-                                df_actual_edit = pd.concat([df_actual_edit, pd.DataFrame([nueva_fila])], ignore_index=True)
+                                nuevas.append(nueva_fila)
+                            if nuevas:
+                                df_actual_edit = pd.concat([df_actual_edit, pd.DataFrame(nuevas)], ignore_index=True)
 
-                        for idx, row in df_actual_edit.iterrows():
-                            val_celda = str(row.get("plan_cuentas", ""))
-                            if val_celda and val_celda != "nan":
-                                codigo_limpio = val_celda.split(" - ")[0].strip()
-                                df_actual_edit.at[idx, "cuenta_contable"] = dict_nombres_cuentas.get(codigo_limpio, "")
-
+                        cods_ser = df_actual_edit["plan_cuentas"].fillna("").astype(str).str.split(" - ").str[0].str.strip()
+                        df_actual_edit["cuenta_contable"] = cods_ser.map(dict_nombres_cuentas).fillna("")
                         st.session_state["df_asiento_actual"] = df_actual_edit
 
                     df_editado_nuevo = st.data_editor(
@@ -19458,19 +19494,19 @@ elif opcion_menu == "📝 Asientos Contables":
                             "cuenta_contable": st.column_config.TextColumn("Descripción Cuenta", help="Se actualiza automáticamente al elegir la cuenta"),
                             "referencia": st.column_config.TextColumn("Referencia / Factura"),
                             "debe": st.column_config.NumberColumn("Debe", format="%,.2f", min_value=0.0),
-                            "haber": st.column_config.NumberColumn("Haber", format="%,.2f", min_value=0.0)
-                        }
+                            "haber": st.column_config.NumberColumn("Haber", format="%,.2f", min_value=0.0),
+                        },
                     )
 
                     st.session_state["df_asiento_actual"] = df_editado_nuevo
 
                     df_filtrado = df_editado_nuevo[
-                        df_editado_nuevo['plan_cuentas'].notna() & 
-                        (df_editado_nuevo['plan_cuentas'].astype(str).str.strip() != "")
+                        df_editado_nuevo["plan_cuentas"].notna()
+                        & (df_editado_nuevo["plan_cuentas"].astype(str).str.strip() != "")
                     ]
 
-                    total_debe = pd.to_numeric(df_filtrado['debe'], errors='coerce').sum()
-                    total_haber = pd.to_numeric(df_filtrado['haber'], errors='coerce').sum()
+                    total_debe = float(pd.to_numeric(df_filtrado["debe"], errors="coerce").fillna(0.0).sum())
+                    total_haber = float(pd.to_numeric(df_filtrado["haber"], errors="coerce").fillna(0.0).sum())
                     diferencia = total_debe - total_haber
 
                     st.markdown("---")
@@ -19478,128 +19514,125 @@ elif opcion_menu == "📝 Asientos Contables":
                     col_m1.metric(label="Total Debe", value=formato_contable(total_debe))
                     col_m2.metric(label="Total Haber", value=formato_contable(total_haber))
                     col_m3.metric(
-                        label="Diferencia (Descuadre)", 
+                        label="Diferencia (Descuadre)",
                         value=formato_contable(abs(diferencia)),
                         delta="Cuadrado 🟢" if abs(diferencia) < 0.01 else "Descuadrado 🔴",
-                        delta_color="off" if abs(diferencia) < 0.01 else "inverse"
+                        delta_color="off" if abs(diferencia) < 0.01 else "inverse",
                     )
 
                     st.markdown("---")
                     if st.button("💾 Guardar Nuevo Comprobante", type="primary"):
                         if not nuevo_n_comp:
                             st.error("Debe indicar un Número de Comprobante.")
-                        elif df_editado_nuevo.empty:
+                        elif df_filtrado.empty:
                             st.error("El asiento debe contener al menos una línea.")
-                        elif abs(total_debe - total_haber) >= 0.01:
+                        elif abs(diferencia) >= 0.01:
                             st.error(f"❌ El asiento no cuadra. Debe: {formato_contable(total_debe)} | Haber: {formato_contable(total_haber)}")
                         else:
                             conn_ins = None
                             try:
-                                conn_ins = conectar_db(db_actual) if 'db_actual' in locals() and db_actual else conn_general
+                                conn_ins = conectar_db(db_target) if db_target else conn_general
+                                sql_insert = """
+                                    INSERT INTO asientos_contables
+                                    (n_comprobante, descripcion, fecha, plan_cuentas, cuenta_contable, referencia, debe, haber, bloqueado)
+                                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                """
+                                cods_ins = df_filtrado["plan_cuentas"].astype(str).str.split(" - ").str[0].str.strip()
+                                noms_ins = cods_ins.map(dict_nombres_cuentas).fillna(df_filtrado["cuenta_contable"].fillna("").astype(str))
+                                refs_ins = df_filtrado["referencia"].fillna("").astype(str)
+                                debs_ins = pd.to_numeric(df_filtrado["debe"], errors="coerce").fillna(0.0).astype(float)
+                                habs_ins = pd.to_numeric(df_filtrado["haber"], errors="coerce").fillna(0.0).astype(float)
+
+                                n_comp_str = str(nuevo_n_comp).strip()
+                                desc_str = str(nuevo_desc).strip()
+                                fec_str = str(nuevo_fecha)
+
+                                datos_insertar = list(
+                                    zip(
+                                        [n_comp_str] * len(df_filtrado),
+                                        [desc_str] * len(df_filtrado),
+                                        [fec_str] * len(df_filtrado),
+                                        cods_ins.tolist(),
+                                        noms_ins.tolist(),
+                                        refs_ins.tolist(),
+                                        debs_ins.tolist(),
+                                        habs_ins.tolist(),
+                                        [0] * len(df_filtrado),
+                                    )
+                                )
+
                                 with conn_ins.cursor() as cursor_ins:
-                                    sql_insert = """
-                                        INSERT INTO asientos_contables 
-                                        (n_comprobante, descripcion, fecha, plan_cuentas, cuenta_contable, referencia, debe, haber, bloqueado)
-                                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                                    """
-                                    
-                                    datos_insertar = []
-                                    for _, row in df_editado_nuevo.iterrows():
-                                        plan_val = str(row.get('plan_cuentas', ''))
-                                        codigo_cuenta = plan_val.split(" - ")[0].strip() if " - " in plan_val else plan_val.strip()
-                                        desc_cuenta = dict_nombres_cuentas.get(codigo_cuenta, row.get('cuenta_contable', ''))
-                                        
-                                        ref_val = row.get('referencia')
-                                        ref_str = str(ref_val) if pd.notna(ref_val) else ""
-                                        
-                                        debe_float = float(row.get('debe', 0.0)) if pd.notna(row.get('debe')) else 0.0
-                                        haber_float = float(row.get('haber', 0.0)) if pd.notna(row.get('haber')) else 0.0
-                                        
-                                        datos_insertar.append((
-                                            str(nuevo_n_comp),
-                                            str(nuevo_desc),
-                                            str(nuevo_fecha),
-                                            codigo_cuenta,
-                                            desc_cuenta,
-                                            ref_str,
-                                            debe_float,
-                                            haber_float,
-                                            0
-                                        ))
-                                    
                                     cursor_ins.executemany(sql_insert, datos_insertar)
-                                    conn_ins.commit()
-                                    
-                                st.success(f"¡Comprobante N° {nuevo_n_comp} guardado exitosamente!")
+                                conn_ins.commit()
+
+                                st.cache_data.clear()
+                                st.session_state.pop("df_asiento_actual", None)
+                                st.success(f"¡Comprobante N° {n_comp_str} guardado exitosamente!")
                                 st.balloons()
-                                
-                                if "df_asiento_actual" in st.session_state:
-                                    del st.session_state["df_asiento_actual"]
-                                    
-                                time.sleep(1)
                                 st.rerun()
-                                
+
                             except Exception as e:
+                                if conn_ins:
+                                    try:
+                                        conn_ins.rollback()
+                                    except Exception:
+                                        pass
                                 st.error(f"Error al registrar en la base de datos: {str(e)}")
                             finally:
-                                if conn_ins and hasattr(conn_ins, 'close'):
-                                    try: conn_ins.close()
-                                    except Exception: pass
+                                if conn_ins and hasattr(conn_ins, "close"):
+                                    try:
+                                        conn_ins.close()
+                                    except Exception:
+                                        pass
 
                 elif accion_diario == "🗑️ Eliminar Comprobante Contable":
                     st.subheader("Eliminación de Comprobante")
                     st.warning("⚠️ Precaución: Esta acción eliminará permanentemente todas las líneas asociadas al número de comprobante indicado.")
-                    
+
                     comp_a_eliminar = st.text_input("Ingrese el Número de Comprobante que desea eliminar:")
-                    
+
                     if comp_a_eliminar:
-                        conn_del_view = None
-                        try:
-                            conn_del_view = conectar_db(db_actual) if 'db_actual' in locals() and db_actual else conn_general
-                            query_del = """
-                                SELECT n_comprobante, descripcion, fecha, plan_cuentas, cuenta_contable, referencia, debe, haber 
-                                FROM asientos_contables 
-                                WHERE n_comprobante = %s
-                            """
-                            df_prev = pd.read_sql(query_del, conn_del_view, params=(str(comp_a_eliminar),))
-                        except Exception:
-                            df_prev = pd.DataFrame()
-                        finally:
-                            if conn_del_view and hasattr(conn_del_view, 'close'):
-                                try: conn_del_view.close()
-                                except Exception: pass
-                        
+                        df_prev = _consultar_asientos_comprobante_cached(db_target, str(comp_a_eliminar).strip())
+
                         if not df_prev.empty:
-                            st.markdown(f"**Se encontraron {len(df_prev)} líneas para el Comprobante N° {comp_a_eliminar}:**")
-                            
-                            st.data_editor(
-                                df_prev, 
+                            df_prev_vista = df_prev.drop(columns=["id"], errors="ignore")
+                            st.markdown(f"**Se encontraron {len(df_prev_vista)} líneas para el Comprobante N° {comp_a_eliminar}:**")
+
+                            st.dataframe(
+                                df_prev_vista,
                                 hide_index=True,
-                                disabled=True,
+                                use_container_width=True,
                                 column_config={
                                     "debe": st.column_config.NumberColumn("Debe", format="%,.2f"),
-                                    "haber": st.column_config.NumberColumn("Haber", format="%,.2f")
-                                }
+                                    "haber": st.column_config.NumberColumn("Haber", format="%,.2f"),
+                                },
                             )
-                            
+
                             if st.button("🔥 Confirmar Eliminación Definitiva", type="primary"):
                                 conn_del_exec = None
                                 try:
-                                    conn_del_exec = conectar_db(db_actual) if 'db_actual' in locals() and db_actual else conn_general
+                                    conn_del_exec = conectar_db(db_target) if db_target else conn_general
                                     with conn_del_exec.cursor() as cursor_del:
-                                        cursor_del.execute("DELETE FROM asientos_contables WHERE n_comprobante = %s", (str(comp_a_eliminar),))
-                                        conn_del_exec.commit()
-                                    
+                                        cursor_del.execute("DELETE FROM asientos_contables WHERE n_comprobante = %s", (str(comp_a_eliminar).strip(),))
+                                    conn_del_exec.commit()
+
+                                    st.cache_data.clear()
                                     st.success(f"¡Comprobante N° {comp_a_eliminar} eliminado correctamente!")
                                     st.balloons()
-                                    time.sleep(1)
                                     st.rerun()
                                 except Exception as e:
+                                    if conn_del_exec:
+                                        try:
+                                            conn_del_exec.rollback()
+                                        except Exception:
+                                            pass
                                     st.error(f"Error al eliminar el comprobante: {str(e)}")
                                 finally:
-                                    if conn_del_exec and hasattr(conn_del_exec, 'close'):
-                                        try: conn_del_exec.close()
-                                        except Exception: pass
+                                    if conn_del_exec and hasattr(conn_del_exec, "close"):
+                                        try:
+                                            conn_del_exec.close()
+                                        except Exception:
+                                            pass
                         else:
                             st.info(f"No se encontró ningún registro asociado al Comprobante N° '{comp_a_eliminar}'.")
 
