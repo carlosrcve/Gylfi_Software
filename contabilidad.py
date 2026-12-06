@@ -7652,16 +7652,17 @@ def renderizar_tab_asientos_ventas(db_connection):
     Sube tu **Libro de Ventas** en Excel. El sistema procesará los datos, consultará la tabla de clientes comerciales por RIF y generará los asientos contables correspondientes.
     """)
 
+     # ----------------------------------------------------
+    # 1. CONEXIÓN DIRECTA CON DB_ACTUAL DE LA SESIÓN
     # ----------------------------------------------------
-    # VALIDACIÓN DE ROL Y FILTRADO DE EMPRESAS
-    # ----------------------------------------------------
+    db_actual_sesion = str(st.session_state.get("DB_ACTUAL", "")).strip()
     usuario_actual = str(
         st.session_state.get("user", st.session_state.get("usuario", "norbe"))
     ).strip()
 
-    rol_usuario = "cliente"
-    es_admin = False
-    db_asignada_usuario = ""
+    rol_usuario = str(st.session_state.get("rol", "cliente")).strip().lower()
+    es_admin = rol_usuario in ["admin", "administrador"] or st.session_state.get("es_admin", False)
+    db_asignada_usuario = db_actual_sesion
 
     dbs_filtradas = []
     mapa_nombres_empresas = {}
