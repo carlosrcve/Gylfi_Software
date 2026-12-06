@@ -8149,9 +8149,9 @@ def renderizar_tab_asientos_ventas(db_connection):
     # ----------------------------------------------------
     if 'df_asientos_ventas_proceso' in st.session_state and not st.session_state['df_asientos_ventas_proceso'].empty:
         df_a_procesar = st.session_state['df_asientos_ventas_proceso'].copy()
-        
+
         st.markdown(f"### 📋 Segundo Frame: Estructura del Asiento de Ventas ({len(df_a_procesar)} registros)")
-        
+
         # 1. Limpieza vectorizada rápida de Debe y Haber
         for col in ['debe', 'haber']:
             if col in df_a_procesar.columns:
@@ -8167,8 +8167,8 @@ def renderizar_tab_asientos_ventas(db_connection):
                 df_a_procesar[col] = pd.to_numeric(df_a_procesar[col], errors='coerce').fillna(0.0)
 
         if 'mapa_descripciones' not in locals() and 'mapa_descripciones' not in globals():
-            mapa_descripciones = {} 
-        
+            mapa_descripciones = {}
+
         mapa_descripciones["4.1.1.01.001"] = "Ingresos Exento I.V.A."
 
         def formato_venezolano(val):
@@ -8181,14 +8181,39 @@ def renderizar_tab_asientos_ventas(db_connection):
             val_str = str(val).strip()
             return val_str.split(" - ")[0].strip() if " - " in val_str else val_str
 
-        # 2. OPTIMIZACIÓN CLAVE: Cargar clientes comerciales UNA SOLA VEZ en memoria
+        # 2. OPTIMIZACIÓN CLAVE: Cargar clientes comerciales UNA SOLA VEZ desde MySQL (db_segura)
         lista_clientes_comerciales = []
+        conn_cc_frame = None
         try:
-            with db_connection.cursor() as cur_cc:
-                cur_cc.execute(f"SELECT codigo_cuenta, descripcion_cuenta, rif, razon_social FROM `{db_segura}`.clientes_comerciales;")
-                lista_clientes_comerciales = cur_cc.fetchall()
+            conn_cc_frame = conectar_db(db_segura) if "conectar_db" in globals() else db_connection
+            if conn_cc_frame:
+                try:
+                    conn_cc_frame.ping(reconnect=True)
+                except Exception:
+                    pass
+                with conn_cc_frame.cursor() as cur_cc:
+                    cur_cc.execute(
+                        f"SELECT codigo_cuenta, descripcion_cuenta, rif, razon_social FROM `{db_segura}`.clientes_comerciales"
+                    )
+                    filas_cc = cur_cc.fetchall() or []
+                    for item in filas_cc:
+                        if isinstance(item, dict):
+                            lista_clientes_comerciales.append((
+                                item.get("codigo_cuenta", ""),
+                                item.get("descripcion_cuenta", ""),
+                                item.get("rif", ""),
+                                item.get("razon_social", ""),
+                            ))
+                        else:
+                            lista_clientes_comerciales.append(item)
         except Exception as e:
-            print(f"Error cargando clientes_comerciales: {e}")
+            st.warning(f"⚠️ Error cargando `clientes_comerciales` desde `{db_segura}`: {e}")
+        finally:
+            if conn_cc_frame and conn_cc_frame is not db_connection and hasattr(conn_cc_frame, "close"):
+                try:
+                    conn_cc_frame.close()
+                except Exception:
+                    pass
 
         def buscar_cliente_en_memoria(texto_fila):
             if not texto_fila or str(texto_fila).strip() in ["", "nan", "None"]:
@@ -8203,7 +8228,7 @@ def renderizar_tab_asientos_ventas(db_connection):
         for idx in df_a_procesar.index:
             desc_actual = str(df_a_procesar.at[idx, "descripcion"]) if "descripcion" in df_a_procesar.columns else ""
             cod_cliente, desc_cliente, rif_oficial = buscar_cliente_en_memoria(desc_actual)
-            
+
             haber_val = float(df_a_procesar.at[idx, "haber"]) if "haber" in df_a_procesar.columns else 0.0
             debe_val = float(df_a_procesar.at[idx, "debe"]) if "debe" in df_a_procesar.columns else 0.0
 
@@ -8255,7 +8280,7 @@ def renderizar_tab_asientos_ventas(db_connection):
             },
             key="editor_segundo_frame_ventas"
         )
-        
+
         # 5. Re-conversión a numéricos
         df_editado = df_editado_crudo.copy()
         for col in ['debe', 'haber']:
@@ -8276,13 +8301,13 @@ def renderizar_tab_asientos_ventas(db_connection):
             if codigo_puro == "4.1.1.01.001":
                 df_editado.at[idx, "cuenta_contable"] = "Ingresos Exento I.V.A."
             else:
-                df_editado.at[idx, "cuenta_contable"] = mapa_descripciones.get(codigo_puro, "")
+                df_editado.at[idx, "cuenta_contable"] = mapa_descripciones.get(codigo_actual, desc_cliente or "")
 
         st.session_state['df_asientos_proceso'] = df_editado
-        
+
         tot_debe = float(df_editado['debe'].sum())
         tot_haber = float(df_editado['haber'].sum())
-        
+
         col_m1, col_m2 = st.columns(2)
         col_m1.metric("Total Debe (Ventas)", formato_venezolano(tot_debe))
         col_m2.metric("Total Haber (Ventas)", formato_venezolano(tot_haber))
