@@ -17713,29 +17713,6 @@ if opcion_menu == "🏠 Inicio":
             imp_112 = _safe_float(rango_112.get("impacto_efectivo_total"), 0.0)
             var_112 = _safe_float(rango_112.get("variacion_total"), 0.0)
 
-            if not raw.get("incluye_112_01_rango", False) and imp_112 != 0.0:
-                f_op = round(f_op + imp_112, 2)
-                c_neto = round(f_op + f_inv + f_fin, 2)
-                var_ef = c_neto
-                s_fin_calc = round(s_ini_bco + var_ef, 2)
-
-            out = dict(raw)
-            out["utilidad_neta"] = u_neta
-            out["flujo_operacion"] = f_op
-            out["flujo_inversion"] = f_inv
-            out["flujo_financiamiento"] = f_fin
-            out["cambio_neto_efectivo"] = c_neto
-            out["saldo_inicial_bancos"] = s_ini_bco
-            out["variacion_efectivo"] = var_ef
-            out["saldo_final_calculado"] = s_fin_calc
-            out["saldo_inicial_cxc"] = s_ini_cxc
-            out["saldo_final_cxc"] = s_fin_cxc
-            out["variacion_cxc"] = var_cxc
-            out["impacto_efectivo_cxc"] = imp_cxc
-            out["detalle_112_01"] = filas_112
-            out["variacion_112_01_rango"] = var_112
-            out["impacto_efectivo_112_01_rango"] = imp_112
-
             df_audit = raw.get("df_audit")
             if isinstance(df_audit, pd.DataFrame) and not df_audit.empty and filas_112:
                 df_audit = df_audit.copy()
@@ -17770,8 +17747,40 @@ if opcion_menu == "🏠 Inicio":
                     else:
                         df_audit = pd.concat([df_audit, df_nuevas], ignore_index=True)
 
-                out["df_audit"] = df_audit
+                # Si el df_audit ya trae la fila de Efectivo Final al final del ejercicio, alineamos
+                # la variación del efectivo y el saldo final conciliado con ese cierre total.
+                mask_ef_final = df_audit[col_concepto].astype(str).str.contains(
+                    "Efectivo y Equivalentes de Efectivo al Final del Ejercicio", case=False, na=False
+                )
+                if mask_ef_final.any():
+                    ef_final_audit = _safe_float(df_audit.loc[mask_ef_final, col_monto].iloc[-1], s_fin_calc)
+                    s_fin_calc = round(ef_final_audit, 2)
+                    var_ef = round(s_fin_calc - s_ini_bco, 2)
+                    c_neto = var_ef
+                elif not raw.get("incluye_112_01_rango", False) and imp_112 != 0.0:
+                    f_op = round(f_op + imp_112, 2)
+                    c_neto = round(f_op + f_inv + f_fin, 2)
+                    var_ef = c_neto
+                    s_fin_calc = round(s_ini_bco + var_ef, 2)
 
+                raw["df_audit"] = df_audit
+
+            out = dict(raw)
+            out["utilidad_neta"] = u_neta
+            out["flujo_operacion"] = f_op
+            out["flujo_inversion"] = f_inv
+            out["flujo_financiamiento"] = f_fin
+            out["cambio_neto_efectivo"] = c_neto
+            out["saldo_inicial_bancos"] = s_ini_bco
+            out["variacion_efectivo"] = var_ef
+            out["saldo_final_calculado"] = s_fin_calc
+            out["saldo_inicial_cxc"] = s_ini_cxc
+            out["saldo_final_cxc"] = s_fin_cxc
+            out["variacion_cxc"] = var_cxc
+            out["impacto_efectivo_cxc"] = imp_cxc
+            out["detalle_112_01"] = filas_112
+            out["variacion_112_01_rango"] = var_112
+            out["impacto_efectivo_112_01_rango"] = imp_112
             return out
         except Exception:
             return defaults
