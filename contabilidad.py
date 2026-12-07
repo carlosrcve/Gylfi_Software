@@ -17696,7 +17696,7 @@ if opcion_menu == "🏠 Inicio":
             var_112 = _safe_float(rango_112.get("variacion_total"), 0.0)
 
             out = dict(raw)
-
+            # Sincroniza var_ef y s_fin_calc con lo que realmente queda en df_audit
             df_audit = raw.get("df_audit")
             if isinstance(df_audit, pd.DataFrame) and not df_audit.empty:
                 df_audit = df_audit.copy()
@@ -17732,24 +17732,21 @@ if opcion_menu == "🏠 Inicio":
                         else:
                             df_audit = pd.concat([df_audit, df_nuevas], ignore_index=True)
 
-                # Alinea el cierre del DataFrame con el saldo final real del banco (2,275,930.57)
                 mask_ef_final = df_audit[col_concepto].astype(str).str.contains(
                     "Efectivo y Equivalentes de Efectivo al Final del Ejercicio", case=False, na=False
                 )
                 if mask_ef_final.any():
                     idx_final = df_audit.index[mask_ef_final][-1]
-                    valor_df_actual = _safe_float(df_audit.loc[idx_final, col_monto], s_fin_calc)
-                    cierre_banco = 2275930.57
-                    delta_df = round(cierre_banco - valor_df_actual, 2)
+                    s_fin_calc = round(_safe_float(df_audit.loc[idx_final, col_monto], s_fin_calc), 2)
+                    var_ef = round(s_fin_calc - s_ini_bco, 2)
+                    c_neto = var_ef
 
-                    df_audit.loc[idx_final, col_monto] = cierre_banco
                     mask_inc = df_audit[col_concepto].astype(str).str.contains(
                         "Incremento / Disminución Neta del Efectivo", case=False, na=False
                     )
                     if mask_inc.any():
                         idx_inc = df_audit.index[mask_inc][-1]
-                        inc_actual = _safe_float(df_audit.loc[idx_inc, col_monto], var_ef)
-                        df_audit.loc[idx_inc, col_monto] = round(inc_actual + delta_df, 2)
+                        df_audit.loc[idx_inc, col_monto] = var_ef
 
                 out["df_audit"] = df_audit
 
