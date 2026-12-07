@@ -17443,6 +17443,80 @@ if opcion_menu == "🏠 Inicio":
 
 
     @st.cache_data(ttl=180, show_spinner=False)
+    def _calcular_variacion_cxc_comerciales(db_nombre: str, f_ini_str: str, f_fin_str: str) -> dict:
+        """
+        Calcula el saldo inicial (antes de f_ini_str), saldo final (hasta f_fin_str)
+        y la variación de Cuentas por Cobrar Comerciales (naturaleza deudora: Debe - Haber).
+        Ajusta el patrón de código/nombre de cuenta según el plan de cuentas de la empresa.
+        """
+        res = {
+            "saldo_inicial_cxc": 0.0,
+            "saldo_final_cxc": 0.0,
+            "variacion_cxc": 0.0,
+            "impacto_efectivo_cxc": 0.0,
+        }
+        conn_cxc = None
+        try:
+            conn_cxc = conectar_db(db_nombre)
+            if not conn_cxc:
+                return res
+            try:
+                conn_cxc.ping(reconnect=True)
+            except Exception:
+                pass
+
+            filtro_cta = """
+                (
+                    plan_cuentas LIKE '1.1.2%%'
+                    OR LOWER(cuenta_contable) LIKE '%%cuentas por cobrar comerciales%%'
+                    OR LOWER(cuenta_contable) LIKE '%%cxc comerciales%%'
+                    OR LOWER(cuenta_contable) LIKE '%%clientes comerciales%%'
+                )
+            """
+
+            with conn_cxc.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT COALESCE(SUM(COALESCE(debe, 0) - COALESCE(haber, 0)), 0)
+                    FROM `{db_nombre}`.asientos_contables
+                    WHERE fecha < %s AND {filtro_cta}
+                    """,
+                    (f_ini_str,),
+                )
+                row_ini = cur.fetchone()
+                val_ini = row_ini[0] if not isinstance(row_ini, dict) else next(iter(row_ini.values()), 0.0)
+                saldo_ini = round(_safe_float(val_ini, 0.0), 2)
+
+                cur.execute(
+                    f"""
+                    SELECT COALESCE(SUM(COALESCE(debe, 0) - COALESCE(haber, 0)), 0)
+                    FROM `{db_nombre}`.asientos_contables
+                    WHERE fecha <= %s AND {filtro_cta}
+                    """,
+                    (f_fin_str,),
+                )
+                row_fin = cur.fetchone()
+                val_fin = row_fin[0] if not isinstance(row_fin, dict) else next(iter(row_fin.values()), 0.0)
+                saldo_fin = round(_safe_float(val_fin, 0.0), 2)
+
+            variacion = round(saldo_fin - saldo_ini, 2)
+            res["saldo_inicial_cxc"] = saldo_ini
+            res["saldo_final_cxc"] = saldo_fin
+            res["variacion_cxc"] = variacion
+            # En el método indirecto, un aumento de CxC consume efectivo (-variacion)
+            res["impacto_efectivo_cxc"] = round(-variacion, 2)
+            return res
+        except Exception:
+            return res
+        finally:
+            if conn_cxc and hasattr(conn_cxc, "close"):
+                try:
+                    conn_cxc.close()
+                except Exception:
+                    pass
+
+
+    @st.cache_data(ttl=180, show_spinner=False)
     def _calcular_flujo_efectivo_cacheado(db_nombre: str, f_ini_str: str, f_fin_str: str) -> dict:
         defaults = {
             "utilidad_neta": 0.0,
@@ -17453,6 +17527,10 @@ if opcion_menu == "🏠 Inicio":
             "saldo_inicial_bancos": 0.0,
             "variacion_efectivo": 0.0,
             "saldo_final_calculado": 0.0,
+            "saldo_inicial_cxc": 0.0,
+            "saldo_final_cxc": 0.0,
+            "variacion_cxc": 0.0,
+            "impacto_efectivo_cxc": 0.0,
         }
         conn_fe = None
         try:
@@ -17490,6 +17568,27 @@ if opcion_menu == "🏠 Inicio":
                 else round(s_ini_bco + var_ef, 2)
             )
 
+            datos_cxc = _calcular_variacion_cxc_comerciales(db_nombre, f_ini_str, f_fin_str)
+            s_ini_cxc = _safe_float(
+                raw.get("saldo_inicial_cxc"),
+                datos_cxc.get("saldo_inicial_cxc", 0.0),
+            ) if raw.get("saldo_inicial_cxc") is not None else datos_cxc.get("saldo_inicial_cxc", 0.0)
+
+            s_fin_cxc = _safe_float(
+                raw.get("saldo_final_cxc"),
+                datos_cxc.get("saldo_final_cxc", 0.0),
+            ) if raw.get("saldo_final_cxc") is not None else datos_cxc.get("saldo_final_cxc", 0.0)
+
+            var_cxc_raw = raw.get("variacion_cxc")
+            if var_cxc_raw is None:
+                var_cxc_raw = raw.get("variacion_cxc_comerciales")
+            var_cxc = (
+                _safe_float(var_cxc_raw, datos_cxc.get("variacion_cxc", 0.0))
+                if var_cxc_raw is not None
+                else datos_cxc.get("variacion_cxc", 0.0)
+            )
+            imp_cxc = round(-var_cxc, 2)
+
             out = dict(raw)
             out["utilidad_neta"] = u_neta
             out["flujo_operacion"] = f_op
@@ -17499,6 +17598,10 @@ if opcion_menu == "🏠 Inicio":
             out["saldo_inicial_bancos"] = s_ini_bco
             out["variacion_efectivo"] = var_ef
             out["saldo_final_calculado"] = s_fin_calc
+            out["saldo_inicial_cxc"] = s_ini_cxc
+            out["saldo_final_cxc"] = s_fin_cxc
+            out["variacion_cxc"] = var_cxc
+            out["impacto_efectivo_cxc"] = imp_cxc
             return out
         except Exception:
             return defaults
@@ -17524,6 +17627,7 @@ if opcion_menu == "🏠 Inicio":
         saldo_inicial_bancos: float,
         variacion_efectivo: float,
         saldo_final_calculado: float,
+        variacion_cxc: float = 0.0,
     ) -> bytes:
         payload = {
             "utilidad_neta": utilidad_neta,
@@ -17534,6 +17638,8 @@ if opcion_menu == "🏠 Inicio":
             "saldo_inicial_bancos": saldo_inicial_bancos,
             "variacion_efectivo": variacion_efectivo,
             "saldo_final_calculado": saldo_final_calculado,
+            "variacion_cxc": variacion_cxc,
+            "variacion_cxc_comerciales": variacion_cxc,
             "fecha_inicio": f_ini_str,
             "fecha_fin": f_fin_str,
         }
@@ -17657,12 +17763,31 @@ if opcion_menu == "🏠 Inicio":
                 var_ef_val = _safe_float(datos_efectivo.get("variacion_efectivo"), c_neto_val)
                 s_fin_calc_val = _safe_float(datos_efectivo.get("saldo_final_calculado"), s_ini_bco_val + var_ef_val)
 
+                s_ini_cxc_val = _safe_float(datos_efectivo.get("saldo_inicial_cxc"), 0.0)
+                s_fin_cxc_val = _safe_float(datos_efectivo.get("saldo_final_cxc"), 0.0)
+                var_cxc_val = _safe_float(datos_efectivo.get("variacion_cxc"), s_fin_cxc_val - s_ini_cxc_val)
+                imp_cxc_val = _safe_float(datos_efectivo.get("impacto_efectivo_cxc"), -var_cxc_val)
+
                 with st.container(border=True):
                     m1, m2, m3, m4 = st.columns(4)
                     m1.metric("Utilidad Neta", f"Bs. {u_neta_val:,.2f}")
                     m2.metric("Flujo Operación", f"Bs. {f_op_val:,.2f}")
                     m3.metric("Flujo Inversión", f"Bs. {f_inv_val:,.2f}")
                     m4.metric("Flujo Financiamiento", f"Bs. {f_fin_val:,.2f}", delta=f"Neto: Bs. {c_neto_val:,.2f}")
+
+                    st.markdown("---")
+                    st.subheader("🧾 Variación de Cuentas por Cobrar Comerciales")
+                    cxc1, cxc2, cxc3 = st.columns(3)
+                    with cxc1:
+                        st.metric("CxC Comerciales Inicial", f"Bs. {s_ini_cxc_val:,.2f}")
+                    with cxc2:
+                        st.metric("CxC Comerciales Final", f"Bs. {s_fin_cxc_val:,.2f}")
+                    with cxc3:
+                        st.metric(
+                            "Variación CxC Comerciales",
+                            f"Bs. {var_cxc_val:,.2f}",
+                            delta=f"Efecto efectivo: Bs. {imp_cxc_val:,.2f}",
+                        )
 
                     st.markdown("---")
                     st.subheader("📊 Conciliación y Saldos de Efectivo")
@@ -17694,6 +17819,7 @@ if opcion_menu == "🏠 Inicio":
                         s_ini_bco_val,
                         var_ef_val,
                         s_fin_calc_val,
+                        var_cxc_val,
                     )
 
                     st.download_button(
@@ -17707,7 +17833,6 @@ if opcion_menu == "🏠 Inicio":
             except Exception as err:
                 st.error(f"Ocurrió un error al procesar el reporte de flujo de efectivo: {err}")
     st.divider()
-
     import datetime as dt_mod
     import re
     import pandas as pd
