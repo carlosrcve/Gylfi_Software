@@ -17994,9 +17994,45 @@ if opcion_menu == "🏠 Inicio":
 
                     df_audit_fe = datos_efectivo.get("df_audit")
                     if isinstance(df_audit_fe, pd.DataFrame) and not df_audit_fe.empty:
+                        df_audit_mostrar = df_audit_fe.copy()
+                        col_m = df_audit_mostrar.columns[1] if len(df_audit_mostrar.columns) > 1 else "Monto (Bs.)"
+
+                        def _formatear_num_audit(val):
+                            if val is None or (isinstance(val, float) and pd.isna(val)):
+                                return ""
+                            if isinstance(val, str):
+                                limpio = val.replace("Bs.", "").replace(" ", "").strip()
+                                if not limpio:
+                                    return ""
+                                if "," in limpio and "." in limpio:
+                                    if limpio.rfind(",") > limpio.rfind("."):
+                                        limpio = limpio.replace(".", "").replace(",", ".")
+                                    else:
+                                        limpio = limpio.replace(",", "")
+                                elif "," in limpio:
+                                    partes = limpio.split(",")
+                                    if len(partes[-1]) == 2:
+                                        limpio = limpio.replace(".", "").replace(",", ".")
+                                    else:
+                                        limpio = limpio.replace(",", "")
+                                try:
+                                    num = float(limpio)
+                                except ValueError:
+                                    return val
+                            else:
+                                try:
+                                    num = float(val)
+                                except (TypeError, ValueError):
+                                    return str(val)
+
+                            # Formato numérico con separador de miles y 2 decimales (ej. 2,275,930.68)
+                            return f"{num:,.2f}"
+
+                        df_audit_mostrar[col_m] = df_audit_mostrar[col_m].apply(_formatear_num_audit)
+
                         st.markdown("---")
                         st.subheader(f"📋 Detalle de Auditoría — {datos_efectivo.get('nombre_mes', '')} {datos_efectivo.get('ano', '')}")
-                        st.dataframe(df_audit_fe, use_container_width=True)
+                        st.dataframe(df_audit_mostrar, use_container_width=True)
 
                     pdf_efectivo = _generar_pdf_flujo_efectivo_cacheado(
                         emp_guardada_fe,
