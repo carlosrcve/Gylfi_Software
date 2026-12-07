@@ -26359,19 +26359,47 @@ elif opcion_menu == "📚 Libros Fiscales":
             # Editor
             if "df_ventas_editor" in st.session_state:
                 df_mostrar = st.session_state.df_ventas_editor.copy()
-                
+
                 # --- 1. TABLA DE CONSULTA (Visualización con formato contable blindado) ---
                 df_visual = df_mostrar.copy()
                 cols_moneda = ['total_ventas_con_iva', 'ventas_exentas', 'base_imponible', 'debito_fiscal']
-                
+
+                def _formatear_contable_ve(val):
+                    if val is None or (isinstance(val, float) and pd.isna(val)):
+                        return "0,00"
+                    if isinstance(val, str):
+                        limpio = val.replace("Bs.", "").replace(" ", "").strip()
+                        if not limpio:
+                            return "0,00"
+                        if "," in limpio and "." in limpio:
+                            if limpio.rfind(",") > limpio.rfind("."):
+                                limpio = limpio.replace(".", "").replace(",", ".")
+                            else:
+                                limpio = limpio.replace(",", "")
+                        elif "," in limpio:
+                            partes = limpio.split(",")
+                            if len(partes[-1]) == 2:
+                                limpio = limpio.replace(".", "").replace(",", ".")
+                            else:
+                                limpio = limpio.replace(",", "")
+                        try:
+                            num = float(limpio)
+                        except ValueError:
+                            return val
+                    else:
+                        try:
+                            num = float(val)
+                        except (TypeError, ValueError):
+                            return str(val)
+
+                    return "{:,.2f}".format(num).replace(",", "X").replace(".", ",").replace("X", ".")
+
                 for col in cols_moneda:
                     if col in df_visual.columns:
-                        df_visual[col] = df_visual[col].apply(
-                            lambda x: "{:,.2f}".format(x).replace(",", "X").replace(".", ",").replace("X", ".") if pd.notnull(x) else "0,00"
-                        )
-                
+                        df_visual[col] = df_visual[col].apply(_formatear_contable_ve)
+
                 st.subheader("👁️ Vista de Consulta")
-                st.dataframe(df_visual, width='stretch', hide_index=True)
+                st.dataframe(df_visual, use_container_width=True, hide_index=True)
 
                 # --- 2. EDITOR DE REGISTROS (Agregar, Modificar y Eliminar Activo) ---
                 with st.expander("✏️ Administrar Facturas (Agregar, Modificar, Eliminar)", expanded=True):
