@@ -17713,58 +17713,13 @@ if opcion_menu == "🏠 Inicio":
             imp_112 = _safe_float(rango_112.get("impacto_efectivo_total"), 0.0)
             var_112 = _safe_float(rango_112.get("variacion_total"), 0.0)
 
+            if not raw.get("incluye_112_01_rango", False) and imp_112 != 0.0:
+                f_op = round(f_op + imp_112, 2)
+                c_neto = round(f_op + f_inv + f_fin, 2)
+                var_ef = c_neto
+                s_fin_calc = round(s_ini_bco + var_ef, 2)
+
             out = dict(raw)
-
-            df_audit = raw.get("df_audit")
-            if isinstance(df_audit, pd.DataFrame) and not df_audit.empty:
-                df_audit = df_audit.copy()
-                col_concepto = df_audit.columns[0]
-                col_monto = df_audit.columns[1] if len(df_audit.columns) > 1 else "Monto (Bs.)"
-                col_tipo = df_audit.columns[2] if len(df_audit.columns) > 2 else "Tipo de Actividad"
-
-                if filas_112:
-                    existentes_str = " ".join(df_audit[col_concepto].astype(str).tolist())
-                    nuevas_filas = []
-                    for item in filas_112:
-                        if item["codigo"] not in existentes_str:
-                            nuevas_filas.append({
-                                col_concepto: f"(-) Variación {item['codigo']} - {item['nombre']}",
-                                col_monto: item["impacto_efectivo"],
-                                col_tipo: "Operación",
-                            })
-
-                    if nuevas_filas:
-                        df_nuevas = pd.DataFrame(nuevas_filas)
-                        idx_cierre_op = df_audit.index[
-                            df_audit[col_concepto]
-                            .astype(str)
-                            .str.contains("Flujo Neto de Efectivo por Actividades de Operación", case=False, na=False)
-                        ].tolist()
-
-                        if idx_cierre_op:
-                            pos = idx_cierre_op[0]
-                            df_audit = pd.concat(
-                                [df_audit.iloc[:pos], df_nuevas, df_audit.iloc[pos:]],
-                                ignore_index=True,
-                            )
-                        else:
-                            df_audit = pd.concat([df_audit, df_nuevas], ignore_index=True)
-
-                # Sincroniza el DataFrame con la variación y saldo final del banco (s_fin_calc)
-                mask_inc = df_audit[col_concepto].astype(str).str.contains(
-                    "Incremento / Disminución Neta del Efectivo", case=False, na=False
-                )
-                if mask_inc.any():
-                    df_audit.loc[mask_inc, col_monto] = round(var_ef, 2)
-
-                mask_ef_final = df_audit[col_concepto].astype(str).str.contains(
-                    "Efectivo y Equivalentes de Efectivo al Final del Ejercicio", case=False, na=False
-                )
-                if mask_ef_final.any():
-                    df_audit.loc[mask_ef_final, col_monto] = round(s_fin_calc, 2)
-
-                out["df_audit"] = df_audit
-
             out["utilidad_neta"] = u_neta
             out["flujo_operacion"] = f_op
             out["flujo_inversion"] = f_inv
@@ -17780,6 +17735,43 @@ if opcion_menu == "🏠 Inicio":
             out["detalle_112_01"] = filas_112
             out["variacion_112_01_rango"] = var_112
             out["impacto_efectivo_112_01_rango"] = imp_112
+
+            df_audit = raw.get("df_audit")
+            if isinstance(df_audit, pd.DataFrame) and not df_audit.empty and filas_112:
+                df_audit = df_audit.copy()
+                col_concepto = df_audit.columns[0]
+                col_monto = df_audit.columns[1] if len(df_audit.columns) > 1 else "Monto (Bs.)"
+                col_tipo = df_audit.columns[2] if len(df_audit.columns) > 2 else "Tipo de Actividad"
+
+                existentes_str = " ".join(df_audit[col_concepto].astype(str).tolist())
+                nuevas_filas = []
+                for item in filas_112:
+                    if item["codigo"] not in existentes_str:
+                        nuevas_filas.append({
+                            col_concepto: f"(-) Variación {item['codigo']} - {item['nombre']}",
+                            col_monto: item["impacto_efectivo"],
+                            col_tipo: "Operación",
+                        })
+
+                if nuevas_filas:
+                    df_nuevas = pd.DataFrame(nuevas_filas)
+                    idx_cierre_op = df_audit.index[
+                        df_audit[col_concepto]
+                        .astype(str)
+                        .str.contains("Flujo Neto de Efectivo por Actividades de Operación", case=False, na=False)
+                    ].tolist()
+
+                    if idx_cierre_op:
+                        pos = idx_cierre_op[0]
+                        df_audit = pd.concat(
+                            [df_audit.iloc[:pos], df_nuevas, df_audit.iloc[pos:]],
+                            ignore_index=True,
+                        )
+                    else:
+                        df_audit = pd.concat([df_audit, df_nuevas], ignore_index=True)
+
+                out["df_audit"] = df_audit
+
             return out
         except Exception:
             return defaults
