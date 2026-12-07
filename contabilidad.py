@@ -17415,6 +17415,122 @@ if opcion_menu == "🏠 Inicio":
                     pass
 
 
+    @st.cache_data(ttl=180, show_spinner=False)
+    def _obtener_variaciones_cxc_rango(db_nombre: str, f_ini_str: str, f_fin_str: str) -> dict:
+        """
+        Consulta saldos iniciales (< f_ini_str) y finales (<= f_fin_str) para las cuentas
+        1.1.2.01.001 a 1.1.2.01.010 (y 1.1.2.01.0010 si existiera).
+        Retorna:
+          - filas_detalle: lista de dicts con codigo, nombre, saldo_inicial, saldo_final, variacion, impacto_efectivo
+          - variacion_total: suma de (saldo_final - saldo_inicial)
+          - impacto_efectivo_total: suma de -(saldo_final - saldo_inicial)
+        """
+        codigos_base = [f"1.1.2.01.{i:03d}" for i in range(1, 11)]
+        codigos_objetivo = codigos_base + ["1.1.2.01.0010"]
+        placeholders = ", ".join(["%s"] * len(codigos_objetivo))
+
+        filas_detalle = []
+        variacion_total = 0.0
+        impacto_efectivo_total = 0.0
+
+        conn_rango = None
+        try:
+            conn_rango = conectar_db(db_nombre)
+            if not conn_rango:
+                return {
+                    "filas_detalle": filas_detalle,
+                    "variacion_total": 0.0,
+                    "impacto_efectivo_total": 0.0,
+                }
+            try:
+                conn_rango.ping(reconnect=True)
+            except Exception:
+                pass
+
+            nombres_plan = {}
+            with conn_rango.cursor(pymysql.cursors.DictCursor) as cur_pc:
+                try:
+                    cur_pc.execute(
+                        f"""
+                        SELECT codigo, nombre
+                        FROM `{db_nombre}`.plan_cuentas
+                        WHERE codigo IN ({placeholders})
+                        """,
+                        tuple(codigos_objetivo),
+                    )
+                    for r in cur_pc.fetchall() or []:
+                        cod = str(r.get("codigo") or "").strip()
+                        if cod:
+                            nombres_plan[cod] = str(r.get("nombre") or "").strip()
+                except Exception:
+                    pass
+
+            with conn_rango.cursor(pymysql.cursors.DictCursor) as cur_as:
+                cur_as.execute(
+                    f"""
+                    SELECT
+                        TRIM(plan_cuentas) AS codigo,
+                        MAX(cuenta_contable) AS cuenta_contable,
+                        COALESCE(SUM(CASE WHEN fecha < %s THEN COALESCE(debe, 0) - COALESCE(haber, 0) ELSE 0 END), 0) AS saldo_inicial,
+                        COALESCE(SUM(CASE WHEN fecha <= %s THEN COALESCE(debe, 0) - COALESCE(haber, 0) ELSE 0 END), 0) AS saldo_final
+                    FROM `{db_nombre}`.asientos_contables
+                    WHERE TRIM(plan_cuentas) IN ({placeholders})
+                    GROUP BY TRIM(plan_cuentas)
+                    """,
+                    (f_ini_str, f_fin_str, *codigos_objetivo),
+                )
+                saldos_db = {}
+                for r in cur_as.fetchall() or []:
+                    cod = str(r.get("codigo") or "").strip()
+                    if cod:
+                        saldos_db[cod] = {
+                            "nombre": str(r.get("cuenta_contable") or "").strip(),
+                            "saldo_inicial": _safe_float(r.get("saldo_inicial"), 0.0),
+                            "saldo_final": _safe_float(r.get("saldo_final"), 0.0),
+                        }
+
+            for cod in codigos_objetivo:
+                info = saldos_db.get(cod)
+                if cod == "1.1.2.01.0010" and not info and cod not in nombres_plan:
+                    continue
+
+                s_ini = round(info["saldo_inicial"] if info else 0.0, 2)
+                s_fin = round(info["saldo_final"] if info else 0.0, 2)
+                var = round(s_fin - s_ini, 2)
+                imp_ef = round(-var, 2)
+                nombre_cta = (
+                    (info["nombre"] if info and info["nombre"] else "")
+                    or nombres_plan.get(cod)
+                    or f"Cuenta por Cobrar {cod}"
+                )
+
+                filas_detalle.append({
+                    "codigo": cod,
+                    "nombre": nombre_cta,
+                    "saldo_inicial": s_ini,
+                    "saldo_final": s_fin,
+                    "variacion": var,
+                    "impacto_efectivo": imp_ef,
+                })
+                variacion_total = round(variacion_total + var, 2)
+                impacto_efectivo_total = round(impacto_efectivo_total + imp_ef, 2)
+
+        except Exception:
+            pass
+        finally:
+            if conn_rango and hasattr(conn_rango, "close"):
+                try:
+                    conn_rango.close()
+                except Exception:
+                    pass
+
+        return {
+            "filas_detalle": filas_detalle,
+            "variacion_total": variacion_total,
+            "impacto_efectivo_total": impacto_efectivo_total,
+        }
+
+
     @st.cache_data(ttl=300, show_spinner=False)
     def _generar_pdf_flujo_cacheado(
         nombre_empresa: str,
@@ -17446,14 +17562,15 @@ if opcion_menu == "🏠 Inicio":
     def _calcular_variacion_cxc_comerciales(db_nombre: str, f_ini_str: str, f_fin_str: str) -> dict:
         """
         Calcula el saldo inicial (antes de f_ini_str), saldo final (hasta f_fin_str)
-        y la variación de Cuentas por Cobrar Comerciales (naturaleza deudora: Debe - Haber).
-        Ajusta el patrón de código/nombre de cuenta según el plan de cuentas de la empresa.
+        y la variación de Cuentas por Cobrar Comerciales (naturaleza deudora: Debe - Haber),
+        incluyendo el desglose de las cuentas 1.1.2.01.001 a 1.1.2.01.010.
         """
         res = {
             "saldo_inicial_cxc": 0.0,
             "saldo_final_cxc": 0.0,
             "variacion_cxc": 0.0,
             "impacto_efectivo_cxc": 0.0,
+            "detalle_112_01": [],
         }
         conn_cxc = None
         try:
@@ -17499,12 +17616,13 @@ if opcion_menu == "🏠 Inicio":
                 val_fin = row_fin[0] if not isinstance(row_fin, dict) else next(iter(row_fin.values()), 0.0)
                 saldo_fin = round(_safe_float(val_fin, 0.0), 2)
 
+            rango_info = _obtener_variaciones_cxc_rango(db_nombre, f_ini_str, f_fin_str)
             variacion = round(saldo_fin - saldo_ini, 2)
             res["saldo_inicial_cxc"] = saldo_ini
             res["saldo_final_cxc"] = saldo_fin
             res["variacion_cxc"] = variacion
-            # En el método indirecto, un aumento de CxC consume efectivo (-variacion)
             res["impacto_efectivo_cxc"] = round(-variacion, 2)
+            res["detalle_112_01"] = rango_info.get("filas_detalle", [])
             return res
         except Exception:
             return res
@@ -17531,6 +17649,7 @@ if opcion_menu == "🏠 Inicio":
             "saldo_final_cxc": 0.0,
             "variacion_cxc": 0.0,
             "impacto_efectivo_cxc": 0.0,
+            "detalle_112_01": [],
         }
         conn_fe = None
         try:
@@ -17569,16 +17688,16 @@ if opcion_menu == "🏠 Inicio":
             )
 
             datos_cxc = _calcular_variacion_cxc_comerciales(db_nombre, f_ini_str, f_fin_str)
-            s_ini_cxc = _safe_float(
-                raw.get("saldo_inicial_cxc"),
-                datos_cxc.get("saldo_inicial_cxc", 0.0),
-            ) if raw.get("saldo_inicial_cxc") is not None else datos_cxc.get("saldo_inicial_cxc", 0.0)
-
-            s_fin_cxc = _safe_float(
-                raw.get("saldo_final_cxc"),
-                datos_cxc.get("saldo_final_cxc", 0.0),
-            ) if raw.get("saldo_final_cxc") is not None else datos_cxc.get("saldo_final_cxc", 0.0)
-
+            s_ini_cxc = (
+                _safe_float(raw.get("saldo_inicial_cxc"), datos_cxc.get("saldo_inicial_cxc", 0.0))
+                if raw.get("saldo_inicial_cxc") is not None
+                else datos_cxc.get("saldo_inicial_cxc", 0.0)
+            )
+            s_fin_cxc = (
+                _safe_float(raw.get("saldo_final_cxc"), datos_cxc.get("saldo_final_cxc", 0.0))
+                if raw.get("saldo_final_cxc") is not None
+                else datos_cxc.get("saldo_final_cxc", 0.0)
+            )
             var_cxc_raw = raw.get("variacion_cxc")
             if var_cxc_raw is None:
                 var_cxc_raw = raw.get("variacion_cxc_comerciales")
@@ -17588,6 +17707,17 @@ if opcion_menu == "🏠 Inicio":
                 else datos_cxc.get("variacion_cxc", 0.0)
             )
             imp_cxc = round(-var_cxc, 2)
+
+            rango_112 = _obtener_variaciones_cxc_rango(db_nombre, f_ini_str, f_fin_str)
+            filas_112 = rango_112.get("filas_detalle", [])
+            imp_112 = _safe_float(rango_112.get("impacto_efectivo_total"), 0.0)
+            var_112 = _safe_float(rango_112.get("variacion_total"), 0.0)
+
+            if not raw.get("incluye_112_01_rango", False) and imp_112 != 0.0:
+                f_op = round(f_op + imp_112, 2)
+                c_neto = round(f_op + f_inv + f_fin, 2)
+                var_ef = c_neto
+                s_fin_calc = round(s_ini_bco + var_ef, 2)
 
             out = dict(raw)
             out["utilidad_neta"] = u_neta
@@ -17602,6 +17732,46 @@ if opcion_menu == "🏠 Inicio":
             out["saldo_final_cxc"] = s_fin_cxc
             out["variacion_cxc"] = var_cxc
             out["impacto_efectivo_cxc"] = imp_cxc
+            out["detalle_112_01"] = filas_112
+            out["variacion_112_01_rango"] = var_112
+            out["impacto_efectivo_112_01_rango"] = imp_112
+
+            df_audit = raw.get("df_audit")
+            if isinstance(df_audit, pd.DataFrame) and not df_audit.empty and filas_112:
+                df_audit = df_audit.copy()
+                col_concepto = df_audit.columns[0]
+                col_monto = df_audit.columns[1] if len(df_audit.columns) > 1 else "Monto (Bs.)"
+                col_tipo = df_audit.columns[2] if len(df_audit.columns) > 2 else "Tipo de Actividad"
+
+                existentes_str = " ".join(df_audit[col_concepto].astype(str).tolist())
+                nuevas_filas = []
+                for item in filas_112:
+                    if item["codigo"] not in existentes_str:
+                        nuevas_filas.append({
+                            col_concepto: f"(-) Variación {item['codigo']} - {item['nombre']}",
+                            col_monto: item["impacto_efectivo"],
+                            col_tipo: "Operación",
+                        })
+
+                if nuevas_filas:
+                    df_nuevas = pd.DataFrame(nuevas_filas)
+                    idx_cierre_op = df_audit.index[
+                        df_audit[col_concepto]
+                        .astype(str)
+                        .str.contains("Flujo Neto de Efectivo por Actividades de Operación", case=False, na=False)
+                    ].tolist()
+
+                    if idx_cierre_op:
+                        pos = idx_cierre_op[0]
+                        df_audit = pd.concat(
+                            [df_audit.iloc[:pos], df_nuevas, df_audit.iloc[pos:]],
+                            ignore_index=True,
+                        )
+                    else:
+                        df_audit = pd.concat([df_audit, df_nuevas], ignore_index=True)
+
+                out["df_audit"] = df_audit
+
             return out
         except Exception:
             return defaults
@@ -17767,6 +17937,7 @@ if opcion_menu == "🏠 Inicio":
                 s_fin_cxc_val = _safe_float(datos_efectivo.get("saldo_final_cxc"), 0.0)
                 var_cxc_val = _safe_float(datos_efectivo.get("variacion_cxc"), s_fin_cxc_val - s_ini_cxc_val)
                 imp_cxc_val = _safe_float(datos_efectivo.get("impacto_efectivo_cxc"), -var_cxc_val)
+                detalle_112 = datos_efectivo.get("detalle_112_01") or []
 
                 with st.container(border=True):
                     m1, m2, m3, m4 = st.columns(4)
@@ -17788,6 +17959,18 @@ if opcion_menu == "🏠 Inicio":
                             f"Bs. {var_cxc_val:,.2f}",
                             delta=f"Efecto efectivo: Bs. {imp_cxc_val:,.2f}",
                         )
+
+                    if detalle_112:
+                        st.markdown("#### Desglose Cuentas 1.1.2.01.001 a 1.1.2.01.010")
+                        df_112 = pd.DataFrame(detalle_112).rename(columns={
+                            "codigo": "Código",
+                            "nombre": "Cuenta",
+                            "saldo_inicial": "Saldo Inicial (Bs.)",
+                            "saldo_final": "Saldo Final (Bs.)",
+                            "variacion": "Variación (Bs.)",
+                            "impacto_efectivo": "Efecto Flujo (Bs.)",
+                        })
+                        st.dataframe(df_112, use_container_width=True)
 
                     st.markdown("---")
                     st.subheader("📊 Conciliación y Saldos de Efectivo")
