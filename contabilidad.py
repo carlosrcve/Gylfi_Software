@@ -17696,6 +17696,14 @@ if opcion_menu == "🏠 Inicio":
             var_112 = _safe_float(rango_112.get("variacion_total"), 0.0)
 
             # Sincroniza var_ef y s_fin_calc con lo que realmente queda en df_audit
+            # Aplica dinámicamente el impacto de las cuentas 1.1.2.01.xxx en df_audit y en los totales
+            aplicar_112 = (not raw.get("incluye_112_01_rango", False)) and (round(imp_112, 2) != 0.0)
+            if aplicar_112:
+                f_op = round(f_op + imp_112, 2)
+                c_neto = round(f_op + f_inv + f_fin, 2)
+                var_ef = c_neto
+                s_fin_calc = round(s_ini_bco + var_ef, 2)
+
             out = dict(raw)
             df_audit = raw.get("df_audit")
             if isinstance(df_audit, pd.DataFrame) and not df_audit.empty:
@@ -17731,6 +17739,30 @@ if opcion_menu == "🏠 Inicio":
                             )
                         else:
                             df_audit = pd.concat([df_audit, df_nuevas], ignore_index=True)
+
+                if aplicar_112:
+                    mask_op = df_audit[col_concepto].astype(str).str.contains(
+                        "Flujo Neto de Efectivo por Actividades de Operación", case=False, na=False
+                    )
+                    if mask_op.any():
+                        idx_op = df_audit.index[mask_op][-1]
+                        df_audit.loc[idx_op, col_monto] = round(
+                            _safe_float(df_audit.loc[idx_op, col_monto], 0.0) + imp_112, 2
+                        )
+
+                    mask_inc = df_audit[col_concepto].astype(str).str.contains(
+                        "Incremento / Disminución Neta del Efectivo", case=False, na=False
+                    )
+                    if mask_inc.any():
+                        idx_inc = df_audit.index[mask_inc][-1]
+                        df_audit.loc[idx_inc, col_monto] = round(var_ef, 2)
+
+                    mask_ef_final = df_audit[col_concepto].astype(str).str.contains(
+                        "Efectivo y Equivalentes de Efectivo al Final del Ejercicio", case=False, na=False
+                    )
+                    if mask_ef_final.any():
+                        idx_final = df_audit.index[mask_ef_final][-1]
+                        df_audit.loc[idx_final, col_monto] = round(s_fin_calc, 2)
 
                 out["df_audit"] = df_audit
 
