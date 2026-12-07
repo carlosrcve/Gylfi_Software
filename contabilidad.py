@@ -17695,8 +17695,8 @@ if opcion_menu == "🏠 Inicio":
             imp_112 = _safe_float(rango_112.get("impacto_efectivo_total"), 0.0)
             var_112 = _safe_float(rango_112.get("variacion_total"), 0.0)
 
-            out = dict(raw)
             # Sincroniza var_ef y s_fin_calc con lo que realmente queda en df_audit
+            out = dict(raw)
             df_audit = raw.get("df_audit")
             if isinstance(df_audit, pd.DataFrame) and not df_audit.empty:
                 df_audit = df_audit.copy()
@@ -17731,22 +17731,6 @@ if opcion_menu == "🏠 Inicio":
                             )
                         else:
                             df_audit = pd.concat([df_audit, df_nuevas], ignore_index=True)
-
-                mask_ef_final = df_audit[col_concepto].astype(str).str.contains(
-                    "Efectivo y Equivalentes de Efectivo al Final del Ejercicio", case=False, na=False
-                )
-                if mask_ef_final.any():
-                    idx_final = df_audit.index[mask_ef_final][-1]
-                    s_fin_calc = round(_safe_float(df_audit.loc[idx_final, col_monto], s_fin_calc), 2)
-                    var_ef = round(s_fin_calc - s_ini_bco, 2)
-                    c_neto = var_ef
-
-                    mask_inc = df_audit[col_concepto].astype(str).str.contains(
-                        "Incremento / Disminución Neta del Efectivo", case=False, na=False
-                    )
-                    if mask_inc.any():
-                        idx_inc = df_audit.index[mask_inc][-1]
-                        df_audit.loc[idx_inc, col_monto] = var_ef
 
                 out["df_audit"] = df_audit
 
