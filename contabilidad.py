@@ -19750,15 +19750,44 @@ elif opcion_menu == "📝 Asientos Contables":
                     st.subheader("Consulta y Modificación de Asientos Contables")
 
                     cuentas_db = _cargar_catalogo_cuentas_diario(db_target)
-                    opciones_cuentas = [f"{cod} - {nom}" for cod, nom in cuentas_db]
-                    dict_nombres_cuentas = dict(cuentas_db)
-                    dict_codigo_a_opcion = {cod: f"{cod} - {nom}" for cod, nom in cuentas_db}
+                    opciones_cuentas = [f"{str(cod).strip()} - {str(nom).strip()}" for cod, nom in cuentas_db]
+                    dict_nombres_cuentas = {str(cod).strip(): str(nom).strip() for cod, nom in cuentas_db}
+                    dict_codigo_a_opcion = {
+                        str(cod).strip(): f"{str(cod).strip()} - {str(nom).strip()}"
+                        for cod, nom in cuentas_db
+                    }
+
+                    def _extraer_nombre_cuenta(valor_plan_str):
+                        texto = str(valor_plan_str or "").strip()
+                        if not texto or texto.lower() in ("none", "nan"):
+                            return ""
+                        cod = texto.split(" - ")[0].strip()
+                        nom_dict = dict_nombres_cuentas.get(cod)
+                        if nom_dict and str(nom_dict).strip().lower() not in ("", "none", "nan"):
+                            return str(nom_dict).strip()
+                        if " - " in texto:
+                            return texto.split(" - ", 1)[1].strip()
+                        return texto
+
+                    def _normalizar_opcion_plan(valor_plan_str):
+                        texto = str(valor_plan_str or "").strip()
+                        if not texto or texto.lower() in ("none", "nan"):
+                            return opciones_cuentas[0] if opciones_cuentas else ""
+                        cod = texto.split(" - ")[0].strip()
+                        if cod in dict_codigo_a_opcion:
+                            return dict_codigo_a_opcion[cod]
+                        if texto in opciones_cuentas:
+                            return texto
+                        nom = _extraer_nombre_cuenta(texto)
+                        if cod and nom:
+                            return f"{cod} - {nom}"
+                        return texto
 
                     modo_busqueda = st.radio(
                         "Filtrar asientos contables por:",
                         ["📅 Rango de Fechas", "🔢 Número de Comprobante"],
                         horizontal=True,
-                        key="radio_modo_busqueda_unificado"
+                        key="radio_modo_busqueda_unificado",
                     )
 
                     df_diario = None
@@ -19804,26 +19833,51 @@ elif opcion_menu == "📝 Asientos Contables":
                             df_diario["plan_cuentas"] = ""
                         if "cuenta_contable" not in df_diario.columns:
                             df_diario["cuenta_contable"] = ""
+                        if "referencia" not in df_diario.columns:
+                            df_diario["referencia"] = ""
+                        if "descripcion" not in df_diario.columns:
+                            df_diario["descripcion"] = ""
 
                         df_diario["fecha"] = pd.to_datetime(df_diario["fecha"], errors="coerce").dt.date
-                        df_diario["debe"] = pd.to_numeric(df_diario["debe"], errors="coerce").fillna(0.0)
-                        df_diario["haber"] = pd.to_numeric(df_diario["haber"], errors="coerce").fillna(0.0)
+                        df_diario["debe"] = pd.to_numeric(df_diario["debe"], errors="coerce").fillna(0.0).astype(float)
+                        df_diario["haber"] = pd.to_numeric(df_diario["haber"], errors="coerce").fillna(0.0).astype(float)
+                        df_diario["referencia"] = df_diario["referencia"].fillna("").astype(str)
+                        df_diario["descripcion"] = df_diario["descripcion"].fillna("").astype(str)
 
-                        cods_clean = df_diario["plan_cuentas"].fillna("").astype(str).str.strip()
-                        df_diario["plan_cuentas"] = cods_clean.map(dict_codigo_a_opcion).fillna(cods_clean)
+                        df_diario["plan_cuentas"] = df_diario["plan_cuentas"].apply(_normalizar_opcion_plan)
+                        df_diario["cuenta_contable"] = df_diario.apply(
+                            lambda r: _extraer_nombre_cuenta(r.get("plan_cuentas"))
+                            or (
+                                ""
+                                if str(r.get("cuenta_contable") or "").strip().lower() in ("", "none", "nan")
+                                else str(r.get("cuenta_contable")).strip()
+                            ),
+                            axis=1,
+                        )
+                        df_diario = df_diario.reset_index(drop=True)
 
-                        # Sincroniza cuenta_contable antes de dibujar el editor según plan_cuentas
-                        cod_prev_ser = (
-                            df_diario["plan_cuentas"]
-                            .fillna("")
-                            .astype(str)
-                            .str.split(" - ")
-                            .str[0]
-                            .str.strip()
-                        )
-                        df_diario["cuenta_contable"] = cod_prev_ser.map(dict_nombres_cuentas).fillna(
-                            df_diario["cuenta_contable"].fillna("").astype(str)
-                        )
+                        # Si el usuario acaba de cambiar 'plan_cuentas' o agregar filas en el editor, sincroniza al instante
+                        estado_ed = st.session_state.get("editor_diario_mod_dinamico", {})
+                        if isinstance(estado_ed, dict):
+                            hubo_cambio_plan = False
+                            for idx_str, cambios in (estado_ed.get("edited_rows") or {}).items():
+                                if isinstance(cambios, dict) and "plan_cuentas" in cambios:
+                                    try:
+                                        idx_int = int(idx_str)
+                                    except ValueError:
+                                        continue
+                                    if idx_int in df_diario.index:
+                                        plan_norm = _normalizar_opcion_plan(cambios.get("plan_cuentas"))
+                                        df_diario.at[idx_int, "plan_cuentas"] = plan_norm
+                                        df_diario.at[idx_int, "cuenta_contable"] = _extraer_nombre_cuenta(plan_norm)
+                                        hubo_cambio_plan = True
+
+                            for fila_nueva in (estado_ed.get("added_rows") or []):
+                                if isinstance(fila_nueva, dict) and "plan_cuentas" in fila_nueva:
+                                    hubo_cambio_plan = True
+
+                            if hubo_cambio_plan:
+                                st.rerun()
 
                         st.info(f"Mostrando {len(df_diario)} registros para editar.")
 
@@ -19832,7 +19886,9 @@ elif opcion_menu == "📝 Asientos Contables":
                             "n_comprobante": st.column_config.TextColumn("Comprobante"),
                             "fecha": st.column_config.DateColumn("Fecha", format="YYYY-MM-DD"),
                             "descripcion": st.column_config.TextColumn("Descripción"),
-                            "plan_cuentas": st.column_config.SelectboxColumn("Plan Cuentas", options=opciones_cuentas, required=True),
+                            "plan_cuentas": st.column_config.SelectboxColumn(
+                                "Plan Cuentas", options=opciones_cuentas, required=True
+                            ),
                             "cuenta_contable": st.column_config.TextColumn(
                                 "Cuenta Contable",
                                 disabled=True,
@@ -19852,32 +19908,49 @@ elif opcion_menu == "📝 Asientos Contables":
                             column_config=column_config_dict,
                         )
 
-                        # Sincronización de cuenta_contable en el DataFrame editado para cálculos, guardado y Excel
-                        if not df_editado.empty and "plan_cuentas" in df_editado.columns:
-                            cod_puro_ser = (
-                                df_editado["plan_cuentas"]
-                                .fillna("")
-                                .astype(str)
-                                .str.split(" - ")
-                                .str[0]
-                                .str.strip()
-                            )
-                            df_editado["cuenta_contable"] = cod_puro_ser.map(dict_nombres_cuentas).fillna("")
+                        # Sincronización final de cuenta_contable para cálculos, guardado y Excel
+                        if df_editado is not None and not df_editado.empty:
+                            df_editado = df_editado.copy()
+                            if "plan_cuentas" in df_editado.columns:
+                                df_editado["plan_cuentas"] = df_editado["plan_cuentas"].apply(_normalizar_opcion_plan)
+                                df_editado["cuenta_contable"] = df_editado["plan_cuentas"].apply(_extraer_nombre_cuenta)
+                                cod_puro_ser = (
+                                    df_editado["plan_cuentas"]
+                                    .fillna("")
+                                    .astype(str)
+                                    .str.split(" - ")
+                                    .str[0]
+                                    .str.strip()
+                                )
+                            else:
+                                cod_puro_ser = pd.Series(dtype=str)
                         else:
                             cod_puro_ser = pd.Series(dtype=str)
 
-                        t_debe_val = float(pd.to_numeric(df_editado["debe"], errors="coerce").fillna(0.0).sum())
-                        t_haber_val = float(pd.to_numeric(df_editado["haber"], errors="coerce").fillna(0.0).sum())
+                        t_debe_val = float(
+                            pd.to_numeric(df_editado["debe"] if "debe" in df_editado.columns else [], errors="coerce")
+                            .fillna(0.0)
+                            .sum()
+                        )
+                        t_haber_val = float(
+                            pd.to_numeric(df_editado["haber"] if "haber" in df_editado.columns else [], errors="coerce")
+                            .fillna(0.0)
+                            .sum()
+                        )
                         dif = abs(t_debe_val - t_haber_val)
 
                         if st.button("💾 Guardar Cambios", key="btn_guardar_cambios", type="primary"):
                             try:
                                 if dif >= 0.01:
-                                    st.error(f"❌ El asiento no cuadra. Debe: {formato_contable(t_debe_val)} | Haber: {formato_contable(t_haber_val)}")
+                                    st.error(
+                                        f"❌ El asiento no cuadra. Debe: {formato_contable(t_debe_val)} | Haber: {formato_contable(t_haber_val)}"
+                                    )
                                 else:
                                     df_guardar = df_editado.copy()
-                                    df_guardar["plan_cuentas"] = cod_puro_ser
-                                    df_guardar["fecha"] = df_guardar["fecha"].astype(str)
+                                    if "plan_cuentas" in df_guardar.columns:
+                                        df_guardar["plan_cuentas"] = cod_puro_ser
+                                    if "fecha" in df_guardar.columns:
+                                        df_guardar["fecha"] = df_guardar["fecha"].astype(str)
 
                                     exito = actualizar_libro_diario_en_db(db_target, df_guardar)
                                     if exito:
@@ -19899,20 +19972,29 @@ elif opcion_menu == "📝 Asientos Contables":
                             df_excel["plan_cuentas"] = cod_puro_ser
 
                         columnas_orden = [
-                            "id", "n_comprobante", "fecha", "descripcion",
-                            "plan_cuentas", "cuenta_contable", "referencia", "debe", "haber"
+                            "id",
+                            "n_comprobante",
+                            "fecha",
+                            "descripcion",
+                            "plan_cuentas",
+                            "cuenta_contable",
+                            "referencia",
+                            "debe",
+                            "haber",
                         ]
-                        df_excel = df_excel[[c for c in columnas_orden if c in df_excel.columns]].rename(columns={
-                            "id": "ID",
-                            "n_comprobante": "Comprobante",
-                            "fecha": "Fecha",
-                            "descripcion": "Descripción",
-                            "plan_cuentas": "Plan Cuentas",
-                            "cuenta_contable": "Cuenta Contable",
-                            "referencia": "Referencia",
-                            "debe": "Debe",
-                            "haber": "Haber",
-                        })
+                        df_excel = df_excel[[c for c in columnas_orden if c in df_excel.columns]].rename(
+                            columns={
+                                "id": "ID",
+                                "n_comprobante": "Comprobante",
+                                "fecha": "Fecha",
+                                "descripcion": "Descripción",
+                                "plan_cuentas": "Plan Cuentas",
+                                "cuenta_contable": "Cuenta Contable",
+                                "referencia": "Referencia",
+                                "debe": "Debe",
+                                "haber": "Haber",
+                            }
+                        )
 
                         st.download_button(
                             label="📥 Descargar Datos Visualizados",
