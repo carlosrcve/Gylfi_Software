@@ -19855,27 +19855,13 @@ elif opcion_menu == "📝 Asientos Contables":
                         df_diario["haber"] = pd.to_numeric(df_diario["haber"], errors="coerce").fillna(0.0).astype(float)
                         df_diario["referencia"] = df_diario["referencia"].fillna("").astype(str)
                         df_diario["descripcion"] = df_diario["descripcion"].fillna("").astype(str)
-
+                        df_diario["cuenta_contable"] = df_diario["cuenta_contable"].apply(
+                            lambda v: "" if v is None or str(v).strip().lower() in ("none", "nan", "null") else str(v).strip()
+                        )
                         df_diario["plan_cuentas"] = df_diario["plan_cuentas"].apply(_normalizar_opcion_plan)
-                        df_diario["cuenta_contable"] = df_diario["plan_cuentas"].apply(_extraer_nombre_cuenta)
                         df_diario = df_diario.reset_index(drop=True)
 
-                        # Aplica cambios ya registrados en el editor antes de dibujarlo (sin st.rerun)
-                        df_para_editor = df_diario.copy()
-                        estado_editor = st.session_state.get("editor_diario_mod_dinamico")
-                        if isinstance(estado_editor, dict):
-                            for idx_str, cambios in (estado_editor.get("edited_rows") or {}).items():
-                                if isinstance(cambios, dict) and "plan_cuentas" in cambios:
-                                    try:
-                                        idx_int = int(idx_str)
-                                    except ValueError:
-                                        continue
-                                    if idx_int in df_para_editor.index:
-                                        plan_norm = _normalizar_opcion_plan(cambios.get("plan_cuentas"))
-                                        df_para_editor.at[idx_int, "plan_cuentas"] = plan_norm
-                                        df_para_editor.at[idx_int, "cuenta_contable"] = _extraer_nombre_cuenta(plan_norm)
-
-                        st.info(f"Mostrando {len(df_para_editor)} registros para editar.")
+                        st.info(f"Mostrando {len(df_diario)} registros para editar.")
 
                         column_config_dict = {
                             "id": st.column_config.NumberColumn("ID", disabled=True),
@@ -19887,7 +19873,7 @@ elif opcion_menu == "📝 Asientos Contables":
                             ),
                             "cuenta_contable": st.column_config.TextColumn(
                                 "Cuenta Contable",
-                                help="Se sincroniza automáticamente al elegir cuenta, guardar o exportar",
+                                help="Edición manual del nombre o concepto de la cuenta contable",
                             ),
                             "referencia": st.column_config.TextColumn("Referencia"),
                             "debe": st.column_config.NumberColumn("Debe", format="%,.2f", min_value=0.0),
@@ -19895,7 +19881,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         }
 
                         df_editado = st.data_editor(
-                            df_para_editor,
+                            df_diario,
                             use_container_width=True,
                             hide_index=True,
                             num_rows="dynamic",
@@ -19905,9 +19891,18 @@ elif opcion_menu == "📝 Asientos Contables":
 
                         if df_editado is not None and not df_editado.empty:
                             df_editado = df_editado.copy()
+                            if "cuenta_contable" not in df_editado.columns:
+                                df_editado["cuenta_contable"] = ""
+                            df_editado["cuenta_contable"] = df_editado["cuenta_contable"].apply(
+                                lambda v: "" if v is None or str(v).strip().lower() in ("none", "nan", "null") else str(v).strip()
+                            )
                             if "plan_cuentas" in df_editado.columns:
                                 df_editado["plan_cuentas"] = df_editado["plan_cuentas"].apply(_normalizar_opcion_plan)
-                                df_editado["cuenta_contable"] = df_editado["plan_cuentas"].apply(_extraer_nombre_cuenta)
+                                # Solo completa cuenta_contable si quedó vacía; respeta lo escrito manualmente
+                                mask_vacia = df_editado["cuenta_contable"].astype(str).str.strip() == ""
+                                df_editado.loc[mask_vacia, "cuenta_contable"] = df_editado.loc[mask_vacia, "plan_cuentas"].apply(
+                                    _extraer_nombre_cuenta
+                                )
                                 cod_puro_ser = (
                                     df_editado["plan_cuentas"]
                                     .fillna("")
