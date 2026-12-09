@@ -19860,7 +19860,22 @@ elif opcion_menu == "📝 Asientos Contables":
                         df_diario["cuenta_contable"] = df_diario["plan_cuentas"].apply(_extraer_nombre_cuenta)
                         df_diario = df_diario.reset_index(drop=True)
 
-                        st.info(f"Mostrando {len(df_diario)} registros para editar.")
+                        # Aplica cambios ya registrados en el editor antes de dibujarlo (sin st.rerun)
+                        df_para_editor = df_diario.copy()
+                        estado_editor = st.session_state.get("editor_diario_mod_dinamico")
+                        if isinstance(estado_editor, dict):
+                            for idx_str, cambios in (estado_editor.get("edited_rows") or {}).items():
+                                if isinstance(cambios, dict) and "plan_cuentas" in cambios:
+                                    try:
+                                        idx_int = int(idx_str)
+                                    except ValueError:
+                                        continue
+                                    if idx_int in df_para_editor.index:
+                                        plan_norm = _normalizar_opcion_plan(cambios.get("plan_cuentas"))
+                                        df_para_editor.at[idx_int, "plan_cuentas"] = plan_norm
+                                        df_para_editor.at[idx_int, "cuenta_contable"] = _extraer_nombre_cuenta(plan_norm)
+
+                        st.info(f"Mostrando {len(df_para_editor)} registros para editar.")
 
                         column_config_dict = {
                             "id": st.column_config.NumberColumn("ID", disabled=True),
@@ -19872,7 +19887,7 @@ elif opcion_menu == "📝 Asientos Contables":
                             ),
                             "cuenta_contable": st.column_config.TextColumn(
                                 "Cuenta Contable",
-                                help="Se sincroniza automáticamente al guardar o exportar",
+                                help="Se sincroniza automáticamente al elegir cuenta, guardar o exportar",
                             ),
                             "referencia": st.column_config.TextColumn("Referencia"),
                             "debe": st.column_config.NumberColumn("Debe", format="%,.2f", min_value=0.0),
@@ -19880,7 +19895,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         }
 
                         df_editado = st.data_editor(
-                            df_diario,
+                            df_para_editor,
                             use_container_width=True,
                             hide_index=True,
                             num_rows="dynamic",
