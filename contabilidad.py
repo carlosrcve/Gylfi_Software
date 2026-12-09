@@ -22131,9 +22131,6 @@ elif opcion_menu == "📝 Asientos Contables":
             # ==========================================
             # 📊 OPCIÓN 2: VER COLA DE ÓRDENES PENDIENTES
             # ==========================================
-            # ==========================================
-            # 📊 OPCIÓN 2: VER COLA DE ÓRDENES PENDIENTES
-            # ==========================================
             else:
                 st.markdown("### 📊 Historial de Órdenes de Pago Pendientes por Contabilizar")
                 try:
@@ -22305,10 +22302,6 @@ elif opcion_menu == "📝 Asientos Contables":
                                         st.session_state[key_paso] = 1
 
                                     paso = st.session_state[key_paso]
-                    else:
-                        st.info("🎉 ¡Excelente! No hay órdenes de pago registradas o pendientes en este momento.")
-                except Exception as ex_historial:
-                    st.warning(f"Aviso en historial: {ex_historial}")
 
                                 # --- PASO 1: LIBRO DE COMPRAS ---
                                 if paso == 1:
