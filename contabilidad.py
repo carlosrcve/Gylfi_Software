@@ -19856,11 +19856,19 @@ elif opcion_menu == "📝 Asientos Contables":
                         )
                         df_diario = df_diario.reset_index(drop=True)
 
-                        # Refleja cambios pendientes de 'plan_cuentas' en la copia base sin llamar a st.rerun()
+                        # --- SINCRONIZACIÓN VISUAL INMEDIATA EN st.data_editor ---
+                        st.session_state.setdefault("editor_diario_version", 0)
+                        st.session_state.setdefault("ultimo_hash_plan_ed", "")
+
+                        key_editor_actual = f"editor_diario_mod_dinamico_{st.session_state['editor_diario_version']}"
                         df_base_editor = df_diario.copy()
-                        estado_ed = st.session_state.get("editor_diario_mod_dinamico")
+                        estado_ed = st.session_state.get(key_editor_actual)
+
                         if isinstance(estado_ed, dict):
-                            for idx_str, cambios in (estado_ed.get("edited_rows") or {}).items():
+                            edited_map = estado_ed.get("edited_rows") or {}
+                            added_list = estado_ed.get("added_rows") or []
+
+                            for idx_str, cambios in edited_map.items():
                                 if isinstance(cambios, dict) and "plan_cuentas" in cambios:
                                     try:
                                         idx_int = int(idx_str)
@@ -19870,6 +19878,24 @@ elif opcion_menu == "📝 Asientos Contables":
                                         plan_norm = _normalizar_opcion_plan(cambios.get("plan_cuentas"))
                                         df_base_editor.at[idx_int, "plan_cuentas"] = plan_norm
                                         df_base_editor.at[idx_int, "cuenta_contable"] = _extraer_nombre_cuenta(plan_norm)
+
+                            firma_cambios = str(
+                                [
+                                    (k, v.get("plan_cuentas"))
+                                    for k, v in edited_map.items()
+                                    if isinstance(v, dict) and "plan_cuentas" in v
+                                ]
+                                + [
+                                    r.get("plan_cuentas")
+                                    for r in added_list
+                                    if isinstance(r, dict) and "plan_cuentas" in r
+                                ]
+                            )
+
+                            if firma_cambios and firma_cambios != st.session_state["ultimo_hash_plan_ed"]:
+                                st.session_state["ultimo_hash_plan_ed"] = firma_cambios
+                                st.session_state["editor_diario_version"] += 1
+                                st.rerun()
 
                         st.info(f"Mostrando {len(df_base_editor)} registros para editar.")
 
@@ -19896,7 +19922,7 @@ elif opcion_menu == "📝 Asientos Contables":
                             use_container_width=True,
                             hide_index=True,
                             num_rows="dynamic",
-                            key="editor_diario_mod_dinamico",
+                            key=f"editor_diario_mod_dinamico_{st.session_state['editor_diario_version']}",
                             column_config=column_config_dict,
                         )
 
@@ -19946,6 +19972,7 @@ elif opcion_menu == "📝 Asientos Contables":
 
                                     exito = actualizar_libro_diario_en_db(db_target, df_guardar)
                                     if exito:
+                                        st.session_state["ultimo_hash_plan_ed"] = ""
                                         st.cache_data.clear()
                                         st.success("¡Registros actualizados correctamente en la base de datos!")
                                         st.balloons()
