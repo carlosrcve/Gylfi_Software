@@ -22131,6 +22131,9 @@ elif opcion_menu == "📝 Asientos Contables":
             # ==========================================
             # 📊 OPCIÓN 2: VER COLA DE ÓRDENES PENDIENTES
             # ==========================================
+            # ==========================================
+            # 📊 OPCIÓN 2: VER COLA DE ÓRDENES PENDIENTES
+            # ==========================================
             else:
                 st.markdown("### 📊 Historial de Órdenes de Pago Pendientes por Contabilizar")
                 try:
@@ -22170,17 +22173,6 @@ elif opcion_menu == "📝 Asientos Contables":
                     if df_ops is not None and not df_ops.empty:
                         import pandas as pd
 
-                        estados_cerrados = {
-                            "procesada",
-                            "procesado",
-                            "anulada",
-                            "anulado",
-                            "pagada",
-                            "pagado",
-                            "contabilizada",
-                            "contabilizado",
-                        }
-
                         if "empresa_db" in df_ops.columns:
                             emp_series = df_ops["empresa_db"].fillna("").astype(str).str.strip()
                             df_emp = df_ops[emp_series == str(db_actual).strip()]
@@ -22189,7 +22181,7 @@ elif opcion_menu == "📝 Asientos Contables":
 
                         if "estado" in df_ops.columns:
                             df_ops = df_ops[
-                                ~df_ops["estado"].fillna("").astype(str).str.strip().str.lower().isin(estados_cerrados)
+                                df_ops["estado"].fillna("").astype(str).str.strip().str.lower() == "pendiente"
                             ].copy()
 
                     if df_ops is not None and not df_ops.empty:
@@ -22204,20 +22196,9 @@ elif opcion_menu == "📝 Asientos Contables":
                         }
                         fallback_prov = provs_vals[0] if provs_vals else None
 
-                        estados_cerrados = {
-                            "procesada",
-                            "procesado",
-                            "anulada",
-                            "anulado",
-                            "pagada",
-                            "pagado",
-                            "contabilizada",
-                            "contabilizado",
-                        }
-
                         for _, r_op in df_ops.iterrows():
                             estado_limpio = str(r_op.get("estado") or "").strip().lower()
-                            if estado_limpio in estados_cerrados:
+                            if estado_limpio != "pendiente":
                                 continue
 
                             p_id = str(r_op.get("proveedor_id") or "").strip()
@@ -22243,7 +22224,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                 "retencion_islr": _safe_float(r_op.get("retencion_islr"), 0.0),
                                 "retencion_iva": _safe_float(r_op.get("retencion_iva"), 0.0),
                                 "monto_neto": _safe_float(r_op.get("monto_neto"), 0.0),
-                                "estado": estado_limpio or "pendiente",
+                                "estado": "pendiente",
                                 "fecha_emision": r_op.get("fecha_emision", ""),
                                 "observaciones": r_op.get("observaciones", ""),
                                 "islr_porcentaje": _safe_float(r_op.get("islr_porcentaje"), 0.0),
@@ -22256,66 +22237,78 @@ elif opcion_menu == "📝 Asientos Contables":
                         if df_ops_final.empty:
                             st.info("🎉 ¡Excelente! No hay órdenes de pago pendientes por contabilizar en este momento.")
                         else:
-                            df_display = df_ops_final[
+                            df_ops_pend = df_ops_final[
+                                df_ops_final["estado"].astype(str).str.strip().str.lower() == "pendiente"
+                            ].copy()
+
+                            df_display = df_ops_pend[
                                 ["id", "proveedor", "nro_factura", "monto_bruto", "monto_neto", "retencion_islr", "estado", "fecha_emision"]
                             ]
                             st.dataframe(df_display, use_container_width=True, hide_index=True)
 
                             st.markdown("---")
                             opciones_ordenes = {
-                                f"ID: {row['id']} | Factura: {row['nro_factura']} | Proveedor: {row['proveedor']} | Estado: {row['estado']}": row
-                                for _, row in df_ops_final.iterrows()
+                                f"ID: {row['id']} | Factura: {row['nro_factura']} | Proveedor: {row['proveedor']} | Estado: pendiente": row
+                                for _, row in df_ops_pend.iterrows()
                             }
                             lista_claves_ops = list(opciones_ordenes.keys())
 
-                            if "select_op_final_v2" in st.session_state and st.session_state["select_op_final_v2"] not in lista_claves_ops:
-                                st.session_state["select_op_final_v2"] = lista_claves_ops[0]
+                            if not lista_claves_ops:
+                                st.info("🎉 ¡Excelente! No hay órdenes de pago pendientes por contabilizar en este momento.")
+                            else:
+                                key_sel_op = "select_op_pendientes_cola"
+                                if key_sel_op in st.session_state and st.session_state[key_sel_op] not in lista_claves_ops:
+                                    st.session_state[key_sel_op] = lista_claves_ops[0]
 
-                            seleccion_op_key = st.selectbox(
-                                "🔍 Selecciona una Orden de Pago para configurar sus cuentas y previsualizar los asientos:",
-                                options=lista_claves_ops,
-                                index=0,
-                                key="select_op_final_v2",
-                            )
+                                seleccion_op_key = st.selectbox(
+                                    "🔍 Selecciona una Orden de Pago para configurar sus cuentas y previsualizar los asientos:",
+                                    options=lista_claves_ops,
+                                    index=0,
+                                    key=key_sel_op,
+                                )
 
-                            if seleccion_op_key and seleccion_op_key in opciones_ordenes:
-                                sel_data = opciones_ordenes[seleccion_op_key]
+                                if seleccion_op_key and seleccion_op_key in opciones_ordenes:
+                                    sel_data = opciones_ordenes[seleccion_op_key]
 
-                                st.markdown("---")
-                                st.markdown(f"### ⚙ Configuración de Cuentas para la Orden #{sel_data['id']}")
+                                    st.markdown("---")
+                                    st.markdown(f"### ⚙ Configuración de Cuentas para la Orden #{sel_data['id']}")
 
-                                col_c1, col_c2, col_c3 = st.columns(3)
-                                with col_c1:
-                                    cta_gasto_sel = st.selectbox(
-                                        "Cuenta de Gasto / Costo",
-                                        options=lista_cuentas_detalle if lista_cuentas_detalle else ["Sin cuentas"],
-                                        key=f"cta_gasto_{sel_data['id']}",
-                                    )
-                                    info_gasto = dict_cuentas_detalle.get(cta_gasto_sel, {"codigo": "6.1.1.01.001", "nombre": "Gastos Generales"})
-                                with col_c2:
-                                    cta_iva_sel = st.selectbox(
-                                        "Cuenta Crédito Fiscal IVA",
-                                        options=lista_cuentas_detalle if lista_cuentas_detalle else ["Sin cuentas"],
-                                        key=f"cta_iva_{sel_data['id']}",
-                                    )
-                                    info_iva = dict_cuentas_detalle.get(cta_iva_sel, {"codigo": "1.1.4.02.001", "nombre": "Crédito Fiscal IVA"})
-                                with col_c3:
-                                    cta_banco_sel = st.selectbox(
-                                        "Cuenta Banco / Salida",
-                                        options=lista_cuentas_detalle if lista_cuentas_detalle else ["Sin cuentas"],
-                                        key=f"cta_banco_{sel_data['id']}",
-                                    )
-                                    info_banco = dict(dict_cuentas_detalle.get(cta_banco_sel, {"codigo": "1.1.1.01.001", "nombre": "Banco Principal"}))
-                                    info_banco["nombre"] = info_banco.get("nombre", "Banco Principal")
+                                    col_c1, col_c2, col_c3 = st.columns(3)
+                                    with col_c1:
+                                        cta_gasto_sel = st.selectbox(
+                                            "Cuenta de Gasto / Costo",
+                                            options=lista_cuentas_detalle if lista_cuentas_detalle else ["Sin cuentas"],
+                                            key=f"cta_gasto_{sel_data['id']}",
+                                        )
+                                        info_gasto = dict_cuentas_detalle.get(cta_gasto_sel, {"codigo": "6.1.1.01.001", "nombre": "Gastos Generales"})
+                                    with col_c2:
+                                        cta_iva_sel = st.selectbox(
+                                            "Cuenta Crédito Fiscal IVA",
+                                            options=lista_cuentas_detalle if lista_cuentas_detalle else ["Sin cuentas"],
+                                            key=f"cta_iva_{sel_data['id']}",
+                                        )
+                                        info_iva = dict_cuentas_detalle.get(cta_iva_sel, {"codigo": "1.1.4.02.001", "nombre": "Crédito Fiscal IVA"})
+                                    with col_c3:
+                                        cta_banco_sel = st.selectbox(
+                                            "Cuenta Banco / Salida",
+                                            options=lista_cuentas_detalle if lista_cuentas_detalle else ["Sin cuentas"],
+                                            key=f"cta_banco_{sel_data['id']}",
+                                        )
+                                        info_banco = dict(dict_cuentas_detalle.get(cta_banco_sel, {"codigo": "1.1.1.01.001", "nombre": "Banco Principal"}))
+                                        info_banco["nombre"] = info_banco.get("nombre", "Banco Principal")
 
-                                st.markdown("---")
-                                st.markdown("### 🔄 Proceso de Registro por Módulos (Paso a Paso)")
+                                    st.markdown("---")
+                                    st.markdown("### 🔄 Proceso de Registro por Módulos (Paso a Paso)")
 
-                                key_paso = f"paso_actual_{sel_data['id']}"
-                                if key_paso not in st.session_state:
-                                    st.session_state[key_paso] = 1
+                                    key_paso = f"paso_actual_{sel_data['id']}"
+                                    if key_paso not in st.session_state:
+                                        st.session_state[key_paso] = 1
 
-                                paso = st.session_state[key_paso]
+                                    paso = st.session_state[key_paso]
+                    else:
+                        st.info("🎉 ¡Excelente! No hay órdenes de pago registradas o pendientes en este momento.")
+                except Exception as ex_historial:
+                    st.warning(f"Aviso en historial: {ex_historial}")
 
                                 # --- PASO 1: LIBRO DE COMPRAS ---
                                 if paso == 1:
