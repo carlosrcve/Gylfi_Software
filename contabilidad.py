@@ -20654,8 +20654,9 @@ elif opcion_menu == "📝 Asientos Contables":
 
                 return p_lista, p_dict
 
-            # --- BOTÓN SUELTO (SIN FRAME) PARA REFRESCAR PROVEEDORES ---
+# --- BOTÓN SUELTO (SIN FRAME) PARA REFRESCAR PROVEEDORES ---
             empresa_actual_str = str(db_actual or "").strip()
+            st.session_state.setdefault("prov_refresh_counter", 0)
 
             c_btn, c_info = st.columns([1.3, 2.7])
             with c_btn:
@@ -20697,23 +20698,27 @@ elif opcion_menu == "📝 Asientos Contables":
                     f"Empresa activa: **{empresa_actual_str or 'No seleccionada'}** · "
                     f"Proveedores: **{len(lista_provs)}**"
                 )
-           # ==========================================
+
+            # ==========================================
             # 📋 OPCIÓN 1: EMITIR NUEVA ORDEN DE PAGO
             # ==========================================
             if modo_vista == "Emitir Nueva Orden de Pago":
-                # 🌟 EVALUACIÓN SEGURA CON .get()
-                if not st.session_state.get('orden_guardada_exito', False):
+                if not st.session_state.get("orden_guardada_exito", False):
                     st.markdown("### ✍️ Emitir Nueva Orden de Pago")
-                    
+
                     modo_registro = st.radio(
                         "Seleccione el método de registro de la factura:",
                         ("1. Registro Manual", "2. Escaneo de Factura (Automático)"),
                         horizontal=True,
-                        key="modo_registro_factura"
+                        key="modo_registro_factura",
                     )
 
                     if modo_registro == "2. Escaneo de Factura (Automático)":
-                        archivo_escaneado = st.file_uploader("Seleccione el archivo de la factura escaneada", type=["pdf", "jpg", "png"], key="uploader_factura_escaneada")
+                        archivo_escaneado = st.file_uploader(
+                            "Seleccione el archivo de la factura escaneada",
+                            type=["pdf", "jpg", "png"],
+                            key="uploader_factura_escaneada",
+                        )
                         if archivo_escaneado is not None:
                             if st.button("🚀 Procesar factura escaneada", type="primary", key="btn_procesar_escaneo"):
                                 with st.spinner("Leyendo datos fiscales de la factura..."):
@@ -20722,26 +20727,32 @@ elif opcion_menu == "📝 Asientos Contables":
                                         ruta_temporal = tmp_file.name
 
                                     res_ocr = extraer_datos_factura_local(ruta_temporal)
-                                    os.unlink(ruta_temporal)
+                                    try:
+                                        os.unlink(ruta_temporal)
+                                    except Exception:
+                                        pass
 
                                 if "error" in res_ocr:
                                     st.error(res_ocr["error"])
                                 else:
                                     st.success("¡Factura procesada con éxito! Campos extraídos:")
-                                    st.session_state["op_fact"] = str(res_ocr.get("nro_factura", ""))
-                                    st.session_state["op_ctrl"] = str(res_ocr.get("nro_control", ""))
-                                    st.session_state["op_base"] = float(res_ocr.get("base_imponible", 0.0))
-                                    st.session_state["op_exento"] = float(res_ocr.get("monto_exento", 0.0))
+                                    st.session_state["op_fact"] = str(res_ocr.get("nro_factura", "")).strip()
+                                    st.session_state["op_ctrl"] = str(res_ocr.get("nro_control", "")).strip()
+                                    base_ocr = float(res_ocr.get("base_imponible", 0.0) or 0.0)
+                                    exento_ocr = float(res_ocr.get("monto_exento", 0.0) or 0.0)
+                                    st.session_state["op_base_txt"] = f"{base_ocr:,.2f}"
+                                    st.session_state["op_exento_txt"] = f"{exento_ocr:,.2f}"
                                     st.rerun()
+
                     with st.container():
                         col_f1_99, col_f1_2 = st.columns(2)
                         with col_f1_99:
                             col_prov_sel, col_prov_btn = st.columns([3, 1])
                             with col_prov_sel:
                                 prov_seleccionado_form = st.selectbox(
-                                    "Seleccionar Proveedor", 
-                                    options=lista_provs if lista_provs else ["No hay proveedores"], 
-                                    key="op_prov"
+                                    "Seleccionar Proveedor",
+                                    options=lista_provs if lista_provs else ["No hay proveedores"],
+                                    key="op_prov",
                                 )
                             with col_prov_btn:
                                 st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
@@ -20752,8 +20763,9 @@ elif opcion_menu == "📝 Asientos Contables":
                                     st.session_state.pop("op_prov", None)
                                     st.rerun()
 
-                            nro_factura_form = st.text_input("Número de Factura", key="op_fact")
-                            nro_control_form = st.text_input("Número de Control", key="op_ctrl")
+                            nro_factura_form = st.text_input("Número de Factura", key="op_fact").strip()
+                            nro_control_form = st.text_input("Número de Control", key="op_ctrl").strip()
+
                         def parsear_monto_ve(valor):
                             if valor is None:
                                 return 0.0
@@ -20768,11 +20780,14 @@ elif opcion_menu == "📝 Asientos Contables":
                         with col_f1_2:
                             fecha_emision_form = st.date_input("Fecha de Emisión", key="op_fecha")
 
-                            st.markdown("""
+                            st.markdown(
+                                """
                                 <div style="background-color: #ffe6e6; padding: 6px 12px; border-radius: 6px; border: 1px solid #ff9999; margin-bottom: 5px;">
                                     <span style="color: #c0392b; font-weight: bold; font-size: 13px;">🔴 Campos de ingreso manual</span>
                                 </div>
-                            """, unsafe_allow_html=True)
+                                """,
+                                unsafe_allow_html=True,
+                            )
 
                             base_txt = st.text_input("Base Imponible", value="0.00", key="op_base_txt")
                             base_imponible_form = parsear_monto_ve(base_txt)
@@ -20788,60 +20803,89 @@ elif opcion_menu == "📝 Asientos Contables":
                                     "Alícuota IVA",
                                     options=[16.0, 8.0, 31.0, 0.0],
                                     format_func=lambda x: f"{x}%",
-                                    key="op_alicuota"
+                                    key="op_alicuota",
                                 )
                             with col_f1_4:
-                                monto_iva_calculado = base_imponible_form * (alicuota_iva_form / 100.0)
+                                monto_iva_calculado = round(base_imponible_form * (alicuota_iva_form / 100.0), 2)
                                 st.metric(label="Monto IVA (Calculado)", value=f"{monto_iva_calculado:,.2f}")
 
-                            monto_bruto_calculado = base_imponible_form + monto_exento_form + monto_iva_calculado
+                            monto_bruto_calculado = round(base_imponible_form + monto_exento_form + monto_iva_calculado, 2)
                             st.metric(label="Monto Bruto / Total Factura (Calculado)", value=f"{monto_bruto_calculado:,.2f}")
+
                         st.markdown("---")
 
                         # --- 2DO FRAME: RETENCIÓN DE IVA ---
                         st.markdown("#### 2️⃣ Frame: Retención de IVA")
                         col_f2_1, col_f2_2 = st.columns(2)
                         with col_f2_1:
-                            porcentaje_ret_iva = st.selectbox("Porcentaje Retención IVA", options=[75.0, 100.0, 25.0, 50.0, 0.00], format_func=lambda x: f"{x}%", key="op_porc_ret_iva")
+                            porcentaje_ret_iva = st.selectbox(
+                                "Porcentaje Retención IVA",
+                                options=[75.0, 100.0, 25.0, 50.0, 0.00],
+                                format_func=lambda x: f"{x}%",
+                                key="op_porc_ret_iva",
+                            )
                         with col_f2_2:
-                            retencion_iva_calculada = monto_iva_calculado * (porcentaje_ret_iva / 100.0)
+                            retencion_iva_calculada = round(monto_iva_calculado * (porcentaje_ret_iva / 100.0), 2)
                             st.metric(label="Monto Retención IVA (Calculado)", value=f"{retencion_iva_calculada:,.2f}")
-                        
+
                         st.markdown("---")
 
                         # --- 3ER FRAME: RETENCIÓN DE ISLR ---
                         st.markdown("#### 3️⃣ Frame: Retención de ISLR")
                         col_f3_1, col_f3_2, col_f3_3, col_f3_4 = st.columns(4)
                         with col_f3_1:
-                            tipo_persona_form = st.selectbox("Tipo de Persona", options=["Jurídico Domiciliado", "Natural Residenciado", "Otro"], key="op_tipo_p")
+                            tipo_persona_form = st.selectbox(
+                                "Tipo de Persona",
+                                options=["Jurídico Domiciliado", "Natural Residenciado", "Otro"],
+                                key="op_tipo_p",
+                            )
                         with col_f3_2:
-                            islr_porcentaje_form = st.number_input("% Retención ISLR", min_value=0.0, max_value=100.0, format="%.2f", key="op_porc_islr")
+                            islr_porcentaje_form = st.number_input(
+                                "% Retención ISLR", min_value=0.0, max_value=100.0, format="%.2f", key="op_porc_islr"
+                            )
                         with col_f3_3:
-                            islr_sustraendo_form = st.number_input("Sustraendo ISLR", min_value=0.0, format="%.2f", key="op_sustraendo")
+                            islr_sustraendo_form = st.number_input(
+                                "Sustraendo ISLR", min_value=0.0, format="%.2f", key="op_sustraendo"
+                            )
                         with col_f3_4:
-                            retencion_islr_calculada = max(0.0, (base_imponible_form * (islr_porcentaje_form / 100.0)) - islr_sustraendo_form)
+                            retencion_islr_calculada = round(
+                                max(0.0, (base_imponible_form * (islr_porcentaje_form / 100.0)) - islr_sustraendo_form),
+                                2,
+                            )
                             st.metric(label="Monto Retención ISLR Final", value=f"{retencion_islr_calculada:,.2f}")
 
                         st.markdown("---")
-                        
+
                         # --- 4TO FRAME: MONTO NETO Y OBSERVACIONES ---
                         st.markdown("#### 4️⃣ Frame: Cálculo del Monto Neto a Pagar")
-                        monto_neto_calculado = monto_bruto_calculado - retencion_islr_calculada - retencion_iva_calculada
-                        
+                        monto_neto_calculado = round(
+                            monto_bruto_calculado - retencion_islr_calculada - retencion_iva_calculada, 2
+                        )
+
                         col_f4_1, col_f4_2 = st.columns(2)
                         with col_f4_1:
                             st.metric(label="💵 Monto Neto a Pagar", value=f"{monto_neto_calculado:,.2f}")
                         with col_f4_2:
-                            observaciones_form = st.text_area("Observaciones / Concepto del Pago", key="op_obs")
+                            observaciones_form = st.text_area("Observaciones / Concepto del Pago", key="op_obs").strip()
 
                         st.markdown("---")
-                        
+
                         # --- BOTONES DE CÁLCULO Y GUARDADO ---
                         col_btn_1, col_btn_2 = st.columns(2)
                         with col_btn_1:
-                            btn_calcular = st.button("🧮 Calcular / Refrescar Montos", type="secondary", key="btn_calcular_principal", use_container_width=True)
+                            btn_calcular = st.button(
+                                "🧮 Calcular / Refrescar Montos",
+                                type="secondary",
+                                key="btn_calcular_principal",
+                                use_container_width=True,
+                            )
                         with col_btn_2:
-                            btn_guardar_op = st.button("💾 Guardar y Registrar Orden de Pago", type="primary", key="btn_guardar_principal", use_container_width=True)
+                            btn_guardar_op = st.button(
+                                "💾 Guardar y Registrar Orden de Pago",
+                                type="primary",
+                                key="btn_guardar_principal",
+                                use_container_width=True,
+                            )
 
                         if btn_calcular:
                             st.toast("✅ ¡Cálculos actualizados al instante!", icon="🧮")
@@ -20851,7 +20895,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         if btn_guardar_op:
                             if not nro_factura_form:
                                 st.error("⚠️ El número de factura es obligatorio.")
-                            elif not lista_provs:
+                            elif not lista_provs or prov_seleccionado_form not in dict_provs:
                                 st.error("⚠️ No hay proveedores cargados para asociar la orden.")
                             else:
                                 try:
@@ -20867,46 +20911,68 @@ elif opcion_menu == "📝 Asientos Contables":
                                                 observaciones, islr_porcentaje, islr_sustraendo, tipo_persona
                                             ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                                         """
-                                        cursor.execute(query_insert, (
-                                            str(db_actual),
-                                            str(info_prov_form['id_interno']),
-                                            str(nro_factura_form),
-                                            str(nro_control_form),
-                                            float(monto_bruto_calculado),
-                                            float(monto_exento_form),
-                                            float(base_imponible_form),
-                                            float(alicuota_iva_form),
-                                            float(monto_iva_calculado),
-                                            float(retencion_islr_calculada),
-                                            float(retencion_iva_calculada),
-                                            float(monto_neto_calculado),
-                                            'Pendiente',
-                                            str(fecha_emision_form),
-                                            str(observaciones_form),
-                                            float(islr_porcentaje_form),
-                                            float(islr_sustraendo_form),
-                                            str(tipo_persona_form)
-                                        ))
+                                        cursor.execute(
+                                            query_insert,
+                                            (
+                                                str(db_actual),
+                                                str(info_prov_form["id_interno"]),
+                                                nro_factura_form,
+                                                nro_control_form,
+                                                float(monto_bruto_calculado),
+                                                float(monto_exento_form),
+                                                float(base_imponible_form),
+                                                float(alicuota_iva_form),
+                                                float(monto_iva_calculado),
+                                                float(retencion_islr_calculada),
+                                                float(retencion_iva_calculada),
+                                                float(monto_neto_calculado),
+                                                "pendiente",
+                                                str(fecha_emision_form),
+                                                observaciones_form,
+                                                float(islr_porcentaje_form),
+                                                float(islr_sustraendo_form),
+                                                str(tipo_persona_form),
+                                            ),
+                                        )
                                         conn_ins.commit()
                                         cursor.close()
                                         conn_ins.close()
-                                        
+
+                                        if "cargar_datos_maestros_optimizados" in globals() and hasattr(
+                                            cargar_datos_maestros_optimizados, "clear"
+                                        ):
+                                            cargar_datos_maestros_optimizados.clear()
+                                        if "cargar_datos_edicion" in globals() and hasattr(
+                                            cargar_datos_edicion, "clear"
+                                        ):
+                                            cargar_datos_edicion.clear()
+                                        st.cache_data.clear()
+
                                         st.session_state.orden_guardada_exito = True
                                         st.success("🎉 ¡Orden de pago guardada con éxito!")
                                         st.rerun()
                                 except Exception as err_ins:
                                     st.error(f"❌ Error al guardar la orden de pago: {err_ins}")
                 else:
-                    if st.button("➕ Emitir Nueva Orden de Pago", type="secondary", use_container_width=True):
-                        if "cache_lista_provs" in st.session_state:
-                            del st.session_state.cache_lista_provs
-                        if "cache_dict_provs" in st.session_state:
-                            del st.session_state.cache_dict_provs
-                            
+                    if st.button(
+                        "➕ Emitir Nueva Orden de Pago",
+                        type="secondary",
+                        key="btn_emitir_nueva_op_reset",
+                        use_container_width=True,
+                    ):
+                        for k_limpiar in (
+                            "cache_lista_provs",
+                            "cache_dict_provs",
+                            "op_fact",
+                            "op_ctrl",
+                            "op_base_txt",
+                            "op_exento_txt",
+                            "op_obs",
+                        ):
+                            st.session_state.pop(k_limpiar, None)
                         st.session_state.orden_guardada_exito = False
                         st.rerun()
 
-            # --- FASE 2 Y 3: HISTORIAL Y MÓDULOS INDEPENDIENTES (PASO A PASO) ---
             # --- FASE 2 Y 3: HISTORIAL Y MÓDULOS INDEPENDIENTES (PASO A PASO) ---
             if st.session_state.get("orden_guardada_exito"):
                 st.markdown("---")
