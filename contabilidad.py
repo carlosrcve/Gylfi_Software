@@ -21995,97 +21995,161 @@ elif opcion_menu == "📝 Asientos Contables":
                 try:
                     conn_list_op = conectar_db(db_actual)
                     df_ops = None
-                    
+                    error_sql_op = None
+
                     if conn_list_op:
-                        # Filtramos directamente en SQL para que solo traiga las que están pendientes
-                        query_ops = f"SELECT * FROM ordenes_pago WHERE empresa_db = '{db_actual}' AND LOWER(estado) = 'pendiente' ORDER BY id DESC"
-                        df_ops = ejecutar_consulta(query_ops, conn_list_op)
-                        
+                        try:
+                            conn_list_op.ping(reconnect=True)
+                        except Exception:
+                            pass
+
+                        # 1) Intenta filtrar por empresa_db y estado pendiente (normalizado)
+                        try:
+                            query_ops = (
+                                f"SELECT * FROM `{db_actual}`.ordenes_pago "
+                                "WHERE empresa_db = %s "
+                                "AND TRIM(LOWER(COALESCE(estado, ''))) IN ('pendiente', 'por contabilizar', 'por_contabilizar', 'activa', '') "
+                                "ORDER BY id DESC"
+                            )
+                            df_ops = ejecutar_consulta(query_ops, conn_list_op, (db_actual,))
+                        except TypeError:
+                            query_ops_str = (
+                                f"SELECT * FROM `{db_actual}`.ordenes_pago "
+                                f"WHERE empresa_db = '{db_actual}' "
+                                "AND TRIM(LOWER(COALESCE(estado, ''))) IN ('pendiente', 'por contabilizar', 'por_contabilizar', 'activa', '') "
+                                "ORDER BY id DESC"
+                            )
+                            df_ops = ejecutar_consulta(query_ops_str, conn_list_op)
+                        except Exception as e_q1:
+                            error_sql_op = str(e_q1)
+                            df_ops = None
+
+                        # 2) Fallback sin filtro de empresa_db (por si el registro se guardó con empresa_db vacío o distinto)
                         if df_ops is None or df_ops.empty:
-                            query_fallback = "SELECT * FROM ordenes_pago WHERE LOWER(estado) = 'pendiente' ORDER BY id DESC"
-                            df_ops = ejecutar_consulta(query_fallback, conn_list_op)
-                            
-                        conn_list_op.close()
-                        
+                            try:
+                                query_fallback = (
+                                    f"SELECT * FROM `{db_actual}`.ordenes_pago "
+                                    "WHERE TRIM(LOWER(COALESCE(estado, ''))) NOT IN ('procesada', 'procesado', 'anulada', 'anulado', 'pagada', 'pagado', 'contabilizada', 'contabilizado') "
+                                    "ORDER BY id DESC"
+                                )
+                                df_ops = ejecutar_consulta(query_fallback, conn_list_op)
+                            except Exception as e_q2:
+                                error_sql_op = str(e_q2)
+                                df_ops = None
+
+                        try:
+                            conn_list_op.close()
+                        except Exception:
+                            pass
+
+                    if error_sql_op:
+                        st.warning(f"⚠️ No se pudo consultar `ordenes_pago`: {error_sql_op}")
+
                     if df_ops is not None and not df_ops.empty:
                         lista_ops_procesadas = []
-                        
-                        # Indexación rápida de proveedores para evitar bucles lentos
-                        dict_provs_por_id = {str(v['id_interno']): v for v in dict_provs.values()}
-                        dict_provs_por_rif = {str(v['rif']): v for v in dict_provs.values()}
-                        fallback_prov = list(dict_provs.values())[0] if dict_provs else None
-                        
+
+                        # Indexación segura de proveedores para evitar bucles lentos
+                        provs_vals = list(dict_provs.values()) if isinstance(dict_provs, dict) else []
+                        dict_provs_por_id = {
+                            str(v.get("id_interno")): v for v in provs_vals if v.get("id_interno") is not None
+                        }
+                        dict_provs_por_rif = {
+                            str(v.get("rif")).strip(): v for v in provs_vals if v.get("rif")
+                        }
+                        fallback_prov = provs_vals[0] if provs_vals else None
+
                         for _, r_op in df_ops.iterrows():
-                            p_id = str(r_op['proveedor_id'])
-                            prov_encontrado = dict_provs_por_id.get(p_id) or dict_provs_por_rif.get(p_id) or fallback_prov
-                            
+                            p_id = str(r_op.get("proveedor_id") or "").strip()
+                            prov_encontrado = (
+                                dict_provs_por_id.get(p_id)
+                                or dict_provs_por_rif.get(p_id)
+                                or fallback_prov
+                            )
+
                             lista_ops_procesadas.append({
-                                'id': r_op['id'],
-                                'proveedor_rif': prov_encontrado['rif'] if prov_encontrado else 'N/A',
-                                'proveedor': prov_encontrado['nombre'] if prov_encontrado else 'Desconocido',
-                                'cuenta_gasto_codigo': prov_encontrado.get('codigo_cuenta', 'N/A') if prov_encontrado else 'N/A',
-                                'cuenta_gasto_desc': prov_encontrado.get('descripcion_cuenta', 'N/A') if prov_encontrado else 'N/A',
-                                'nro_factura': r_op['nro_factura'],
-                                'nro_control': r_op['nro_control'],
-                                'monto_bruto': r_op['monto_bruto'],
-                                'monto_exento': r_op['monto_exento'],
-                                'base_imponible': r_op['base_imponible'],
-                                'iva_porcentaje': r_op['iva_porcentaje'],
-                                'monto_iva': r_op['monto_iva'],
-                                'retencion_islr': r_op['retencion_islr'],
-                                'retencion_iva': r_op['retencion_iva'],
-                                'monto_neto': r_op['monto_neto'],
-                                'estado': r_op['estado'],
-                                'fecha_emision': r_op['fecha_emision'],
-                                'observaciones': r_op['observaciones'],
-                                'islr_porcentaje': r_op['islr_porcentaje'],
-                                'islr_sustraendo': r_op['islr_sustraendo'],
-                                'tipo_persona': r_op['tipo_persona']
+                                "id": r_op.get("id"),
+                                "proveedor_rif": prov_encontrado.get("rif", "N/A") if prov_encontrado else "N/A",
+                                "proveedor": prov_encontrado.get("nombre", "Desconocido") if prov_encontrado else "Desconocido",
+                                "cuenta_gasto_codigo": prov_encontrado.get("codigo_cuenta", "N/A") if prov_encontrado else "N/A",
+                                "cuenta_gasto_desc": prov_encontrado.get("descripcion_cuenta", "N/A") if prov_encontrado else "N/A",
+                                "nro_factura": r_op.get("nro_factura", ""),
+                                "nro_control": r_op.get("nro_control", ""),
+                                "monto_bruto": _safe_float(r_op.get("monto_bruto"), 0.0),
+                                "monto_exento": _safe_float(r_op.get("monto_exento"), 0.0),
+                                "base_imponible": _safe_float(r_op.get("base_imponible"), 0.0),
+                                "iva_porcentaje": _safe_float(r_op.get("iva_porcentaje"), 0.0),
+                                "monto_iva": _safe_float(r_op.get("monto_iva"), 0.0),
+                                "retencion_islr": _safe_float(r_op.get("retencion_islr"), 0.0),
+                                "retencion_iva": _safe_float(r_op.get("retencion_iva"), 0.0),
+                                "monto_neto": _safe_float(r_op.get("monto_neto"), 0.0),
+                                "estado": r_op.get("estado", "pendiente"),
+                                "fecha_emision": r_op.get("fecha_emision", ""),
+                                "observaciones": r_op.get("observaciones", ""),
+                                "islr_porcentaje": _safe_float(r_op.get("islr_porcentaje"), 0.0),
+                                "islr_sustraendo": _safe_float(r_op.get("islr_sustraendo"), 0.0),
+                                "tipo_persona": r_op.get("tipo_persona", ""),
                             })
-                        
+
                         import pandas as pd
                         df_ops_final = pd.DataFrame(lista_ops_procesadas)
-                        
+
                         if df_ops_final.empty:
                             st.info("🎉 ¡Excelente! No hay órdenes de pago pendientes por contabilizar en este momento.")
                         else:
-                            df_display = df_ops_final[['id', 'proveedor', 'nro_factura', 'monto_bruto', 'monto_neto', 'retencion_islr', 'estado', 'fecha_emision']]
+                            df_display = df_ops_final[
+                                ["id", "proveedor", "nro_factura", "monto_bruto", "monto_neto", "retencion_islr", "estado", "fecha_emision"]
+                            ]
                             st.dataframe(df_display, use_container_width=True, hide_index=True)
-                            
+
                             st.markdown("---")
-                            opciones_ordenes = {f"ID: {row['id']} | Factura: {row['nro_factura']} | Proveedor: {row['proveedor']} | Estado: {row['estado']}": row for _, row in df_ops_final.iterrows()}
+                            opciones_ordenes = {
+                                f"ID: {row['id']} | Factura: {row['nro_factura']} | Proveedor: {row['proveedor']} | Estado: {row['estado']}": row
+                                for _, row in df_ops_final.iterrows()
+                            }
                             lista_claves_ops = list(opciones_ordenes.keys())
-                            
+
                             if "select_op_final_v2" in st.session_state and st.session_state["select_op_final_v2"] not in lista_claves_ops:
                                 st.session_state["select_op_final_v2"] = lista_claves_ops[0] if lista_claves_ops else None
-                            
+
                             seleccion_op_key = st.selectbox(
-                                "🔍 Selecciona una Orden de Pago para configurar sus cuentas y previsualizar los asientos:", 
+                                "🔍 Selecciona una Orden de Pago para configurar sus cuentas y previsualizar los asientos:",
                                 options=lista_claves_ops,
                                 index=0,
-                                key="select_op_final_v2"
+                                key="select_op_final_v2",
                             )
-                            
+
                             if seleccion_op_key and seleccion_op_key in opciones_ordenes:
                                 sel_data = opciones_ordenes[seleccion_op_key]
-                                
-                                st.markdown("---")
-                                st.markdown(f"### ⚙ Configuración de Cuentas para la Orden #{sel_data['id']}")
-                                
-                                col_c1, col_c2, col_c3 = st.columns(3)
-                                with col_c1:
-                                    cta_gasto_sel = st.selectbox("Cuenta de Gasto / Costo", options=lista_cuentas_detalle if lista_cuentas_detalle else ["Sin cuentas"], key=f"cta_gasto_{sel_data['id']}")
-                                    info_gasto = dict_cuentas_detalle.get(cta_gasto_sel, {'codigo': '6.1.1.01.001', 'nombre': 'Gastos Generales'})
-                                with col_c2:
-                                    cta_iva_sel = st.selectbox("Cuenta Crédito Fiscal IVA", options=lista_cuentas_detalle if lista_cuentas_detalle else ["Sin cuentas"], key=f"cta_iva_{sel_data['id']}")
-                                    info_iva = dict_cuentas_detalle.get(cta_iva_sel, {'codigo': '1.1.4.02.001', 'nombre': 'Crédito Fiscal IVA'})
-                                with col_c3:
-                                    cta_banco_sel = st.selectbox("Cuenta Banco / Salida", options=lista_cuentas_detalle if lista_cuentas_detalle else ["Sin cuentas"], key=f"cta_banco_{sel_data['id']}")
-                                    info_banco = dict_cuentas_detalle.get(cta_banco_sel, {'codigo': '1.1.1.01.001', 'nombre': 'Banco Principal'})
-                                    info_banco['nombre'] = info_banco.get('nombre', 'Banco Principal')
 
                                 st.markdown("---")
-                                st.markdown(f"### 🔄 Proceso de Registro por Módulos (Paso a Paso)")
+                                st.markdown(f"### ⚙ Configuración de Cuentas para la Orden #{sel_data['id']}")
+
+                                col_c1, col_c2, col_c3 = st.columns(3)
+                                with col_c1:
+                                    cta_gasto_sel = st.selectbox(
+                                        "Cuenta de Gasto / Costo",
+                                        options=lista_cuentas_detalle if lista_cuentas_detalle else ["Sin cuentas"],
+                                        key=f"cta_gasto_{sel_data['id']}",
+                                    )
+                                    info_gasto = dict_cuentas_detalle.get(cta_gasto_sel, {"codigo": "6.1.1.01.001", "nombre": "Gastos Generales"})
+                                with col_c2:
+                                    cta_iva_sel = st.selectbox(
+                                        "Cuenta Crédito Fiscal IVA",
+                                        options=lista_cuentas_detalle if lista_cuentas_detalle else ["Sin cuentas"],
+                                        key=f"cta_iva_{sel_data['id']}",
+                                    )
+                                    info_iva = dict_cuentas_detalle.get(cta_iva_sel, {"codigo": "1.1.4.02.001", "nombre": "Crédito Fiscal IVA"})
+                                with col_c3:
+                                    cta_banco_sel = st.selectbox(
+                                        "Cuenta Banco / Salida",
+                                        options=lista_cuentas_detalle if lista_cuentas_detalle else ["Sin cuentas"],
+                                        key=f"cta_banco_{sel_data['id']}",
+                                    )
+                                    info_banco = dict(dict_cuentas_detalle.get(cta_banco_sel, {"codigo": "1.1.1.01.001", "nombre": "Banco Principal"}))
+                                    info_banco["nombre"] = info_banco.get("nombre", "Banco Principal")
+
+                                st.markdown("---")
+                                st.markdown("### 🔄 Proceso de Registro por Módulos (Paso a Paso)")
 
                                 key_paso = f"paso_actual_{sel_data['id']}"
                                 if key_paso not in st.session_state:
