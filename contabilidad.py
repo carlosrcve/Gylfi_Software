@@ -20906,7 +20906,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         st.session_state.orden_guardada_exito = False
                         st.rerun()
 
-           # --- FASE 2 Y 3: HISTORIAL Y MÓDULOS INDEPENDIENTES (PASO A PASO) ---
+            # --- FASE 2 Y 3: HISTORIAL Y MÓDULOS INDEPENDIENTES (PASO A PASO) ---
             if st.session_state.get("orden_guardada_exito"):
                 st.markdown("---")
                 st.markdown("### 📊 Historial de Órdenes de Pago Pendientes por Contabilizar")
@@ -21006,28 +21006,32 @@ elif opcion_menu == "📝 Asientos Contables":
                         if df_ops_final.empty:
                             st.info("🎉 ¡Excelente! No hay órdenes de pago pendientes por contabilizar.")
                         else:
-                            df_display = df_ops_final[
-                                ["id", "proveedor", "nro_factura", "monto_bruto", "monto_neto", "retencion_islr", "estado", "fecha_emision"]
-                            ]
-                            st.dataframe(df_display, use_container_width=True, hide_index=True)
+                            df_ops_pendientes = df_ops_final[
+                                df_ops_final["estado"].astype(str).str.strip().str.lower() == "pendiente"
+                            ].copy()
 
-                            st.markdown("---")
-
-                            opciones_ordenes = {
-                                f"ID: {row['id']} | Factura: {row['nro_factura']} | Proveedor: {row['proveedor']} | Estado: {row['estado']}": row
-                                for _, row in df_ops_final.iterrows()
-                                if str(row["estado"]).strip().lower() == "pendiente"
-                            }
-                            lista_claves_ops = list(opciones_ordenes.keys())
-
-                            if not lista_claves_ops:
+                            if df_ops_pendientes.empty:
                                 st.info("🎉 ¡Excelente! No hay órdenes de pago pendientes por contabilizar.")
                             else:
+                                df_display = df_ops_pendientes[
+                                    ["id", "proveedor", "nro_factura", "monto_bruto", "monto_neto", "retencion_islr", "estado", "fecha_emision"]
+                                ]
+                                st.dataframe(df_display, use_container_width=True, hide_index=True)
+
+                                st.markdown("---")
+
+                                # Solo órdenes en estado 'pendiente'
+                                opciones_ordenes = {
+                                    f"ID: {row['id']} | Factura: {row['nro_factura']} | Proveedor: {row['proveedor']}": row
+                                    for _, row in df_ops_pendientes.iterrows()
+                                }
+                                lista_claves_ops = list(opciones_ordenes.keys())
+
                                 if "select_op_final_v2" in st.session_state and st.session_state["select_op_final_v2"] not in lista_claves_ops:
                                     st.session_state["select_op_final_v2"] = lista_claves_ops[0]
 
                                 seleccion_op_key = st.selectbox(
-                                    "🔍 Selecciona una Orden de Pago para configurar sus cuentas y previsualizar los asientos:",
+                                    "🔍 Selecciona una Orden de Pago pendiente para configurar sus cuentas y previsualizar los asientos:",
                                     options=lista_claves_ops,
                                     index=0,
                                     key="select_op_final_v2",
