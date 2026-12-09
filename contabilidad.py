@@ -19802,6 +19802,8 @@ elif opcion_menu == "📝 Asientos Contables":
                         df_diario.columns = [str(c).strip().lower() for c in df_diario.columns]
                         if "plan_cuentas" not in df_diario.columns:
                             df_diario["plan_cuentas"] = ""
+                        if "cuenta_contable" not in df_diario.columns:
+                            df_diario["cuenta_contable"] = ""
 
                         df_diario["fecha"] = pd.to_datetime(df_diario["fecha"], errors="coerce").dt.date
                         df_diario["debe"] = pd.to_numeric(df_diario["debe"], errors="coerce").fillna(0.0)
@@ -19809,6 +19811,19 @@ elif opcion_menu == "📝 Asientos Contables":
 
                         cods_clean = df_diario["plan_cuentas"].fillna("").astype(str).str.strip()
                         df_diario["plan_cuentas"] = cods_clean.map(dict_codigo_a_opcion).fillna(cods_clean)
+
+                        # Sincroniza cuenta_contable antes de dibujar el editor según plan_cuentas
+                        cod_prev_ser = (
+                            df_diario["plan_cuentas"]
+                            .fillna("")
+                            .astype(str)
+                            .str.split(" - ")
+                            .str[0]
+                            .str.strip()
+                        )
+                        df_diario["cuenta_contable"] = cod_prev_ser.map(dict_nombres_cuentas).fillna(
+                            df_diario["cuenta_contable"].fillna("").astype(str)
+                        )
 
                         st.info(f"Mostrando {len(df_diario)} registros para editar.")
 
@@ -19818,7 +19833,11 @@ elif opcion_menu == "📝 Asientos Contables":
                             "fecha": st.column_config.DateColumn("Fecha", format="YYYY-MM-DD"),
                             "descripcion": st.column_config.TextColumn("Descripción"),
                             "plan_cuentas": st.column_config.SelectboxColumn("Plan Cuentas", options=opciones_cuentas, required=True),
-                            "cuenta_contable": st.column_config.TextColumn("Cuenta Contable", disabled=True, help="Se actualiza automáticamente al guardar o elegir cuenta"),
+                            "cuenta_contable": st.column_config.TextColumn(
+                                "Cuenta Contable",
+                                disabled=True,
+                                help="Extrae automáticamente el concepto de la cuenta seleccionada en Plan Cuentas",
+                            ),
                             "referencia": st.column_config.TextColumn("Referencia"),
                             "debe": st.column_config.NumberColumn("Debe", format="%,.2f", min_value=0.0),
                             "haber": st.column_config.NumberColumn("Haber", format="%,.2f", min_value=0.0),
@@ -19833,9 +19852,16 @@ elif opcion_menu == "📝 Asientos Contables":
                             column_config=column_config_dict,
                         )
 
-                        # Sincronización vectorizada de cuenta_contable
+                        # Sincronización de cuenta_contable en el DataFrame editado para cálculos, guardado y Excel
                         if not df_editado.empty and "plan_cuentas" in df_editado.columns:
-                            cod_puro_ser = df_editado["plan_cuentas"].fillna("").astype(str).str.split(" - ").str[0].str.strip()
+                            cod_puro_ser = (
+                                df_editado["plan_cuentas"]
+                                .fillna("")
+                                .astype(str)
+                                .str.split(" - ")
+                                .str[0]
+                                .str.strip()
+                            )
                             df_editado["cuenta_contable"] = cod_puro_ser.map(dict_nombres_cuentas).fillna("")
                         else:
                             cod_puro_ser = pd.Series(dtype=str)
@@ -19910,7 +19936,58 @@ elif opcion_menu == "📝 Asientos Contables":
 
                     cuentas_db = _cargar_catalogo_cuentas_diario(db_target)
                     opciones_cuentas = [f"{cod} - {nom}" for cod, nom in cuentas_db]
-                    dict_nombres_cuentas = dict(cuentas_db)
+                    dict_nombres_cuentas = {str(cod).strip(): str(nom).strip() for cod, nom in cuentas_db}
+                    dict_codigo_a_opcion = {str(cod).strip(): f"{str(cod).strip()} - {str(nom).strip()}" for cod, nom in cuentas_db}
+
+                    def _resolver_cuenta_y_nombre(valor_plan):
+                        texto = str(valor_plan or "").strip()
+                        if not texto:
+                            return "", ""
+                        codigo = texto.split(" - ")[0].strip()
+                        opcion_norm = dict_codigo_a_opcion.get(codigo, texto)
+                        nombre_cta = dict_nombres_cuentas.get(codigo, "")
+                        if not nombre_cta and " - " in texto:
+                            nombre_cta = texto.split(" - ", 1)[1].strip()
+                        return opcion_norm, nombre_cta
+
+                    def _sincronizar_dataframe_asiento(df_in):
+                        if df_in is None or df_in.empty:
+                            val_ini = opciones_cuentas[0] if opciones_cuentas else ""
+                            opt_ini, nom_ini = _resolver_cuenta_y_nombre(val_ini)
+                            return pd.DataFrame([
+                                {
+                                    "plan_cuentas": opt_ini,
+                                    "cuenta_contable": nom_ini,
+                                    "referencia": "",
+                                    "debe": 0.0,
+                                    "haber": 0.0,
+                                }
+                            ])
+
+                        df_out = df_in.copy()
+                        for col_def, val_def in [
+                            ("plan_cuentas", opciones_cuentas[0] if opciones_cuentas else ""),
+                            ("cuenta_contable", ""),
+                            ("referencia", ""),
+                            ("debe", 0.0),
+                            ("haber", 0.0),
+                        ]:
+                            if col_def not in df_out.columns:
+                                df_out[col_def] = val_def
+
+                        planes_resueltos = []
+                        nombres_resueltos = []
+                        for val_p in df_out["plan_cuentas"].fillna(""):
+                            opt_c, nom_c = _resolver_cuenta_y_nombre(val_p)
+                            planes_resueltos.append(opt_c)
+                            nombres_resueltos.append(nom_c)
+
+                        df_out["plan_cuentas"] = planes_resueltos
+                        df_out["cuenta_contable"] = nombres_resueltos
+                        df_out["referencia"] = df_out["referencia"].fillna("").astype(str)
+                        df_out["debe"] = pd.to_numeric(df_out["debe"], errors="coerce").fillna(0.0).astype(float)
+                        df_out["haber"] = pd.to_numeric(df_out["haber"], errors="coerce").fillna(0.0).astype(float)
+                        return df_out.reset_index(drop=True)
 
                     col_f1, col_f2 = st.columns(2)
                     with col_f1:
@@ -19923,43 +20000,57 @@ elif opcion_menu == "📝 Asientos Contables":
                     st.markdown("### Líneas del Comprobante")
 
                     if "df_asiento_actual" not in st.session_state:
-                        val_inicial = opciones_cuentas[0] if opciones_cuentas else ""
-                        cod_inicial = val_inicial.split(" - ")[0].strip() if val_inicial else ""
-                        desc_inicial = dict_nombres_cuentas.get(cod_inicial, "") if opciones_cuentas else ""
-
-                        st.session_state["df_asiento_actual"] = pd.DataFrame([
-                            {
-                                "plan_cuentas": val_inicial,
-                                "cuenta_contable": desc_inicial,
-                                "referencia": "",
-                                "debe": 0.0,
-                                "haber": 0.0,
-                            }
-                        ])
+                        st.session_state["df_asiento_actual"] = _sincronizar_dataframe_asiento(None)
+                    else:
+                        st.session_state["df_asiento_actual"] = _sincronizar_dataframe_asiento(
+                            st.session_state["df_asiento_actual"]
+                        )
 
                     def procesar_cambios_editor():
                         estado_editor = st.session_state.get("editor_asiento_interactivo", {})
-                        df_actual_edit = st.session_state["df_asiento_actual"]
+                        df_actual_edit = _sincronizar_dataframe_asiento(st.session_state.get("df_asiento_actual"))
 
-                        if isinstance(estado_editor, dict) and "edited_rows" in estado_editor:
-                            for idx_str, cambios in estado_editor["edited_rows"].items():
+                        if isinstance(estado_editor, dict):
+                            deleted_rows = estado_editor.get("deleted_rows") or []
+                            if deleted_rows:
+                                indices_borrar = [int(i) for i in deleted_rows if int(i) in df_actual_edit.index]
+                                if indices_borrar:
+                                    df_actual_edit = df_actual_edit.drop(index=indices_borrar).reset_index(drop=True)
+
+                            edited_rows = estado_editor.get("edited_rows") or {}
+                            for idx_str, cambios in edited_rows.items():
                                 idx = int(idx_str)
-                                if idx < len(df_actual_edit):
+                                if idx in df_actual_edit.index and isinstance(cambios, dict):
                                     for col, val in cambios.items():
-                                        df_actual_edit.at[idx, col] = val
+                                        if col == "plan_cuentas":
+                                            opt_c, nom_c = _resolver_cuenta_y_nombre(val)
+                                            df_actual_edit.at[idx, "plan_cuentas"] = opt_c
+                                            df_actual_edit.at[idx, "cuenta_contable"] = nom_c
+                                        elif col in ("debe", "haber"):
+                                            df_actual_edit.at[idx, col] = float(pd.to_numeric(val, errors="coerce") or 0.0)
+                                        else:
+                                            df_actual_edit.at[idx, col] = val
 
-                        if isinstance(estado_editor, dict) and "added_rows" in estado_editor:
-                            nuevas = []
-                            for nueva_fila in estado_editor["added_rows"]:
-                                if not nueva_fila.get("plan_cuentas") and opciones_cuentas:
-                                    nueva_fila["plan_cuentas"] = opciones_cuentas[0]
-                                nuevas.append(nueva_fila)
-                            if nuevas:
-                                df_actual_edit = pd.concat([df_actual_edit, pd.DataFrame(nuevas)], ignore_index=True)
+                            added_rows = estado_editor.get("added_rows") or []
+                            if added_rows:
+                                nuevas = []
+                                for nueva_fila in added_rows:
+                                    fila_dict = dict(nueva_fila) if isinstance(nueva_fila, dict) else {}
+                                    plan_raw = fila_dict.get("plan_cuentas") or (opciones_cuentas[0] if opciones_cuentas else "")
+                                    opt_c, nom_c = _resolver_cuenta_y_nombre(plan_raw)
+                                    nuevas.append({
+                                        "plan_cuentas": opt_c,
+                                        "cuenta_contable": nom_c,
+                                        "referencia": str(fila_dict.get("referencia") or ""),
+                                        "debe": float(pd.to_numeric(fila_dict.get("debe"), errors="coerce") or 0.0),
+                                        "haber": float(pd.to_numeric(fila_dict.get("haber"), errors="coerce") or 0.0),
+                                    })
+                                if nuevas:
+                                    df_actual_edit = pd.concat(
+                                        [df_actual_edit, pd.DataFrame(nuevas)], ignore_index=True
+                                    )
 
-                        cods_ser = df_actual_edit["plan_cuentas"].fillna("").astype(str).str.split(" - ").str[0].str.strip()
-                        df_actual_edit["cuenta_contable"] = cods_ser.map(dict_nombres_cuentas).fillna("")
-                        st.session_state["df_asiento_actual"] = df_actual_edit
+                        st.session_state["df_asiento_actual"] = _sincronizar_dataframe_asiento(df_actual_edit)
 
                     df_editado_nuevo = st.data_editor(
                         st.session_state["df_asiento_actual"],
@@ -19969,19 +20060,26 @@ elif opcion_menu == "📝 Asientos Contables":
                         key="editor_asiento_interactivo",
                         on_change=procesar_cambios_editor,
                         column_config={
-                            "plan_cuentas": st.column_config.SelectboxColumn("Plan Cuentas", options=opciones_cuentas, required=True),
-                            "cuenta_contable": st.column_config.TextColumn("Descripción Cuenta", help="Se actualiza automáticamente al elegir la cuenta"),
+                            "plan_cuentas": st.column_config.SelectboxColumn(
+                                "Plan Cuentas", options=opciones_cuentas, required=True
+                            ),
+                            "cuenta_contable": st.column_config.TextColumn(
+                                "Descripción Cuenta",
+                                disabled=True,
+                                help="Se actualiza automáticamente al elegir la cuenta",
+                            ),
                             "referencia": st.column_config.TextColumn("Referencia / Factura"),
                             "debe": st.column_config.NumberColumn("Debe", format="%,.2f", min_value=0.0),
                             "haber": st.column_config.NumberColumn("Haber", format="%,.2f", min_value=0.0),
                         },
                     )
 
-                    st.session_state["df_asiento_actual"] = df_editado_nuevo
+                    df_editado_sincronizado = _sincronizar_dataframe_asiento(df_editado_nuevo)
+                    st.session_state["df_asiento_actual"] = df_editado_sincronizado
 
-                    df_filtrado = df_editado_nuevo[
-                        df_editado_nuevo["plan_cuentas"].notna()
-                        & (df_editado_nuevo["plan_cuentas"].astype(str).str.strip() != "")
+                    df_filtrado = df_editado_sincronizado[
+                        df_editado_sincronizado["plan_cuentas"].notna()
+                        & (df_editado_sincronizado["plan_cuentas"].astype(str).str.strip() != "")
                     ]
 
                     total_debe = float(pd.to_numeric(df_filtrado["debe"], errors="coerce").fillna(0.0).sum())
