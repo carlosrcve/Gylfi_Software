@@ -19747,6 +19747,8 @@ elif opcion_menu == "📝 Asientos Contables":
                 st.divider()
 
                 if accion_diario == "🔍 Consultar y Modificar Asientos":
+                    import re
+
                     st.subheader("Consulta y Modificación de Asientos Contables")
 
                     cuentas_db = _cargar_catalogo_cuentas_diario(db_target) or []
@@ -19771,12 +19773,18 @@ elif opcion_menu == "📝 Asientos Contables":
                         texto = str(valor_plan).strip()
                         if not texto or texto.lower() in ("none", "nan", "null"):
                             return ""
-                        partes = texto.split(" - ", 1)
-                        cod = partes[0].strip()
-                        if cod in dict_nombres_cuentas and dict_nombres_cuentas[cod]:
-                            return dict_nombres_cuentas[cod]
-                        if len(partes) > 1 and partes[1].strip():
-                            return partes[1].strip()
+
+                        m = re.match(r"^\s*([0-9A-Za-z._-]+)\s*[-–—:]\s*(.+?)\s*$", texto)
+                        if m:
+                            cod = m.group(1).strip()
+                            nom_texto = m.group(2).strip()
+                            if cod in dict_nombres_cuentas and str(dict_nombres_cuentas[cod]).strip():
+                                return str(dict_nombres_cuentas[cod]).strip()
+                            return nom_texto
+
+                        if texto in dict_nombres_cuentas and str(dict_nombres_cuentas[texto]).strip():
+                            return str(dict_nombres_cuentas[texto]).strip()
+
                         return texto
 
                     def _normalizar_opcion_plan(valor_plan):
@@ -19785,7 +19793,10 @@ elif opcion_menu == "📝 Asientos Contables":
                         texto = str(valor_plan).strip()
                         if not texto or texto.lower() in ("none", "nan", "null"):
                             return opciones_cuentas[0] if opciones_cuentas else ""
-                        cod = texto.split(" - ", 1)[0].strip()
+
+                        m = re.match(r"^\s*([0-9A-Za-z._-]+)\s*[-–—:]\s*(.+?)\s*$", texto)
+                        cod = m.group(1).strip() if m else texto.split(" - ", 1)[0].strip()
+
                         if cod in dict_codigo_a_opcion:
                             return dict_codigo_a_opcion[cod]
                         if texto in opciones_cuentas:
@@ -19856,6 +19867,21 @@ elif opcion_menu == "📝 Asientos Contables":
                         df_diario["plan_cuentas"] = df_diario["plan_cuentas"].apply(_normalizar_opcion_plan)
                         df_diario["cuenta_contable"] = df_diario["plan_cuentas"].apply(_extraer_nombre_cuenta)
                         df_diario = df_diario.reset_index(drop=True)
+
+                        # Aplica cambios pendientes de edited_rows sin hacer st.rerun()
+                        estado_ed = st.session_state.get("editor_diario_mod_dinamico")
+                        if isinstance(estado_ed, dict):
+                            edited_rows = estado_ed.get("edited_rows") or {}
+                            for idx_str, cambios in edited_rows.items():
+                                if isinstance(cambios, dict) and "plan_cuentas" in cambios:
+                                    try:
+                                        idx_int = int(idx_str)
+                                    except ValueError:
+                                        continue
+                                    if idx_int in df_diario.index:
+                                        plan_norm = _normalizar_opcion_plan(cambios.get("plan_cuentas"))
+                                        df_diario.at[idx_int, "plan_cuentas"] = plan_norm
+                                        df_diario.at[idx_int, "cuenta_contable"] = _extraer_nombre_cuenta(plan_norm)
 
                         st.info(f"Mostrando {len(df_diario)} registros para editar.")
 
