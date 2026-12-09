@@ -19749,38 +19749,47 @@ elif opcion_menu == "📝 Asientos Contables":
                 if accion_diario == "🔍 Consultar y Modificar Asientos":
                     st.subheader("Consulta y Modificación de Asientos Contables")
 
-                    cuentas_db = _cargar_catalogo_cuentas_diario(db_target)
-                    opciones_cuentas = [f"{str(cod).strip()} - {str(nom).strip()}" for cod, nom in cuentas_db]
-                    dict_nombres_cuentas = {str(cod).strip(): str(nom).strip() for cod, nom in cuentas_db}
-                    dict_codigo_a_opcion = {
-                        str(cod).strip(): f"{str(cod).strip()} - {str(nom).strip()}"
-                        for cod, nom in cuentas_db
-                    }
+                    cuentas_db = _cargar_catalogo_cuentas_diario(db_target) or []
+                    opciones_cuentas = []
+                    dict_nombres_cuentas = {}
+                    dict_codigo_a_opcion = {}
 
-                    def _extraer_nombre_cuenta(valor_plan_str):
-                        texto = str(valor_plan_str or "").strip()
-                        if not texto or texto.lower() in ("none", "nan"):
+                    for item in cuentas_db:
+                        if isinstance(item, (list, tuple)) and len(item) >= 2:
+                            cod = str(item[0] or "").strip()
+                            nom = str(item[1] or "").strip()
+                            if cod or nom:
+                                etiqueta = f"{cod} - {nom}".strip(" -")
+                                opciones_cuentas.append(etiqueta)
+                                if cod:
+                                    dict_nombres_cuentas[cod] = nom
+                                    dict_codigo_a_opcion[cod] = etiqueta
+
+                    def _extraer_nombre_cuenta(valor_plan):
+                        if valor_plan is None:
                             return ""
-                        cod = texto.split(" - ")[0].strip()
-                        nom_dict = dict_nombres_cuentas.get(cod)
-                        if nom_dict and str(nom_dict).strip().lower() not in ("", "none", "nan"):
-                            return str(nom_dict).strip()
-                        if " - " in texto:
-                            return texto.split(" - ", 1)[1].strip()
+                        texto = str(valor_plan).strip()
+                        if not texto or texto.lower() in ("none", "nan", "null"):
+                            return ""
+                        partes = texto.split(" - ", 1)
+                        cod = partes[0].strip()
+                        if cod in dict_nombres_cuentas and dict_nombres_cuentas[cod]:
+                            return dict_nombres_cuentas[cod]
+                        if len(partes) > 1 and partes[1].strip():
+                            return partes[1].strip()
                         return texto
 
-                    def _normalizar_opcion_plan(valor_plan_str):
-                        texto = str(valor_plan_str or "").strip()
-                        if not texto or texto.lower() in ("none", "nan"):
+                    def _normalizar_opcion_plan(valor_plan):
+                        if valor_plan is None:
                             return opciones_cuentas[0] if opciones_cuentas else ""
-                        cod = texto.split(" - ")[0].strip()
+                        texto = str(valor_plan).strip()
+                        if not texto or texto.lower() in ("none", "nan", "null"):
+                            return opciones_cuentas[0] if opciones_cuentas else ""
+                        cod = texto.split(" - ", 1)[0].strip()
                         if cod in dict_codigo_a_opcion:
                             return dict_codigo_a_opcion[cod]
                         if texto in opciones_cuentas:
                             return texto
-                        nom = _extraer_nombre_cuenta(texto)
-                        if cod and nom:
-                            return f"{cod} - {nom}"
                         return texto
 
                     modo_busqueda = st.radio(
@@ -19845,59 +19854,10 @@ elif opcion_menu == "📝 Asientos Contables":
                         df_diario["descripcion"] = df_diario["descripcion"].fillna("").astype(str)
 
                         df_diario["plan_cuentas"] = df_diario["plan_cuentas"].apply(_normalizar_opcion_plan)
-                        df_diario["cuenta_contable"] = df_diario.apply(
-                            lambda r: _extraer_nombre_cuenta(r.get("plan_cuentas"))
-                            or (
-                                ""
-                                if str(r.get("cuenta_contable") or "").strip().lower() in ("", "none", "nan")
-                                else str(r.get("cuenta_contable")).strip()
-                            ),
-                            axis=1,
-                        )
+                        df_diario["cuenta_contable"] = df_diario["plan_cuentas"].apply(_extraer_nombre_cuenta)
                         df_diario = df_diario.reset_index(drop=True)
 
-                        # --- SINCRONIZACIÓN VISUAL INMEDIATA EN st.data_editor ---
-                        st.session_state.setdefault("editor_diario_version", 0)
-                        st.session_state.setdefault("ultimo_hash_plan_ed", "")
-
-                        key_editor_actual = f"editor_diario_mod_dinamico_{st.session_state['editor_diario_version']}"
-                        df_base_editor = df_diario.copy()
-                        estado_ed = st.session_state.get(key_editor_actual)
-
-                        if isinstance(estado_ed, dict):
-                            edited_map = estado_ed.get("edited_rows") or {}
-                            added_list = estado_ed.get("added_rows") or []
-
-                            for idx_str, cambios in edited_map.items():
-                                if isinstance(cambios, dict) and "plan_cuentas" in cambios:
-                                    try:
-                                        idx_int = int(idx_str)
-                                    except ValueError:
-                                        continue
-                                    if idx_int in df_base_editor.index:
-                                        plan_norm = _normalizar_opcion_plan(cambios.get("plan_cuentas"))
-                                        df_base_editor.at[idx_int, "plan_cuentas"] = plan_norm
-                                        df_base_editor.at[idx_int, "cuenta_contable"] = _extraer_nombre_cuenta(plan_norm)
-
-                            firma_cambios = str(
-                                [
-                                    (k, v.get("plan_cuentas"))
-                                    for k, v in edited_map.items()
-                                    if isinstance(v, dict) and "plan_cuentas" in v
-                                ]
-                                + [
-                                    r.get("plan_cuentas")
-                                    for r in added_list
-                                    if isinstance(r, dict) and "plan_cuentas" in r
-                                ]
-                            )
-
-                            if firma_cambios and firma_cambios != st.session_state["ultimo_hash_plan_ed"]:
-                                st.session_state["ultimo_hash_plan_ed"] = firma_cambios
-                                st.session_state["editor_diario_version"] += 1
-                                st.rerun()
-
-                        st.info(f"Mostrando {len(df_base_editor)} registros para editar.")
+                        st.info(f"Mostrando {len(df_diario)} registros para editar.")
 
                         column_config_dict = {
                             "id": st.column_config.NumberColumn("ID", disabled=True),
@@ -19910,7 +19870,7 @@ elif opcion_menu == "📝 Asientos Contables":
                             "cuenta_contable": st.column_config.TextColumn(
                                 "Cuenta Contable",
                                 disabled=True,
-                                help="Extrae automáticamente el concepto de la cuenta seleccionada en Plan Cuentas",
+                                help="Se sincroniza automáticamente con la cuenta seleccionada en Plan Cuentas",
                             ),
                             "referencia": st.column_config.TextColumn("Referencia"),
                             "debe": st.column_config.NumberColumn("Debe", format="%,.2f", min_value=0.0),
@@ -19918,15 +19878,14 @@ elif opcion_menu == "📝 Asientos Contables":
                         }
 
                         df_editado = st.data_editor(
-                            df_base_editor,
+                            df_diario,
                             use_container_width=True,
                             hide_index=True,
                             num_rows="dynamic",
-                            key=f"editor_diario_mod_dinamico_{st.session_state['editor_diario_version']}",
+                            key="editor_diario_mod_dinamico",
                             column_config=column_config_dict,
                         )
 
-                        # Sincronización final de cuenta_contable para cálculos, guardado y Excel
                         if df_editado is not None and not df_editado.empty:
                             df_editado = df_editado.copy()
                             if "plan_cuentas" in df_editado.columns:
@@ -19936,7 +19895,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                     df_editado["plan_cuentas"]
                                     .fillna("")
                                     .astype(str)
-                                    .str.split(" - ")
+                                    .str.split(" - ", n=1)
                                     .str[0]
                                     .str.strip()
                                 )
@@ -19972,7 +19931,6 @@ elif opcion_menu == "📝 Asientos Contables":
 
                                     exito = actualizar_libro_diario_en_db(db_target, df_guardar)
                                     if exito:
-                                        st.session_state["ultimo_hash_plan_ed"] = ""
                                         st.cache_data.clear()
                                         st.success("¡Registros actualizados correctamente en la base de datos!")
                                         st.balloons()
@@ -19982,7 +19940,6 @@ elif opcion_menu == "📝 Asientos Contables":
                             except Exception as e:
                                 st.error(f"Error técnico: {str(e)}")
 
-                        # Exportación vectorizada y cacheada a Excel
                         df_excel = df_editado.copy()
                         if "descripcion" not in df_excel.columns:
                             df_excel["descripcion"] = ""
