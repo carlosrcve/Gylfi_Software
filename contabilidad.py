@@ -21959,8 +21959,8 @@ elif opcion_menu == "📝 Asientos Contables":
                                         cursor.execute(query_insert, (
                                             str(db_actual),
                                             str(info_prov_form['id_interno']),
-                                            str(nro_factura_form),
-                                            str(nro_control_form),
+                                            str(nro_factura_form).strip(),
+                                            str(nro_control_form).strip(),
                                             float(monto_bruto_calculado),
                                             float(monto_exento_form),
                                             float(base_imponible_form),
@@ -21969,9 +21969,9 @@ elif opcion_menu == "📝 Asientos Contables":
                                             float(retencion_islr_calculada),
                                             float(retencion_iva_calculada),
                                             float(monto_neto_calculado),
-                                            'Pendiente',
+                                            'pendiente',
                                             str(fecha_emision_form),
-                                            str(observaciones_form),
+                                            str(observaciones_form).strip(),
                                             float(islr_porcentaje_form),
                                             float(islr_sustraendo_form),
                                             str(tipo_persona_form)
@@ -21981,9 +21981,11 @@ elif opcion_menu == "📝 Asientos Contables":
                                         conn_ins.close()
                                         
                                         st.session_state.op_form_reset = True
-                                        cargar_datos_maestros_optimizados.clear()
+                                        if "cargar_datos_maestros_optimizados" in globals() and hasattr(cargar_datos_maestros_optimizados, "clear"):
+                                            cargar_datos_maestros_optimizados.clear()
+                                        st.cache_data.clear()
                                         
-                                        st.success("🎉 ¡Orden de pago guardada con éxito!")
+                                        st.success("🎉 ¡Orden de pago guardada con éxito en estado pendiente!")
                                 except Exception as err_ins:
                                     st.error(f"❌ Error al guardar la orden de pago: {err_ins}")
 
