@@ -19751,6 +19751,7 @@ elif opcion_menu == "📝 Asientos Contables":
 
                     cuentas_db = _cargar_catalogo_cuentas_diario(db_target) or []
                     opciones_cuentas = []
+                    opciones_nombres_cuentas = []
                     dict_nombres_cuentas = {}
                     dict_codigo_a_opcion = {}
 
@@ -19761,6 +19762,8 @@ elif opcion_menu == "📝 Asientos Contables":
                             if cod or nom:
                                 etiqueta = f"{cod} - {nom}".strip(" -")
                                 opciones_cuentas.append(etiqueta)
+                                if nom and nom not in opciones_nombres_cuentas:
+                                    opciones_nombres_cuentas.append(nom)
                                 if cod:
                                     dict_nombres_cuentas[cod] = nom
                                     dict_codigo_a_opcion[cod] = etiqueta
@@ -19793,6 +19796,16 @@ elif opcion_menu == "📝 Asientos Contables":
                             return dict_codigo_a_opcion[cod]
                         if texto in opciones_cuentas:
                             return texto
+                        return texto
+
+                    def _normalizar_nombre_cuenta_select(valor_nombre, valor_plan_fallback=""):
+                        texto = "" if valor_nombre is None else str(valor_nombre).strip()
+                        if texto.lower() in ("none", "nan", "null"):
+                            texto = ""
+                        if not texto and valor_plan_fallback:
+                            texto = _extraer_nombre_cuenta(valor_plan_fallback)
+                        if texto and texto not in opciones_nombres_cuentas:
+                            opciones_nombres_cuentas.append(texto)
                         return texto
 
                     modo_busqueda = st.radio(
@@ -19855,10 +19868,11 @@ elif opcion_menu == "📝 Asientos Contables":
                         df_diario["haber"] = pd.to_numeric(df_diario["haber"], errors="coerce").fillna(0.0).astype(float)
                         df_diario["referencia"] = df_diario["referencia"].fillna("").astype(str)
                         df_diario["descripcion"] = df_diario["descripcion"].fillna("").astype(str)
-                        df_diario["cuenta_contable"] = df_diario["cuenta_contable"].apply(
-                            lambda v: "" if v is None or str(v).strip().lower() in ("none", "nan", "null") else str(v).strip()
-                        )
                         df_diario["plan_cuentas"] = df_diario["plan_cuentas"].apply(_normalizar_opcion_plan)
+                        df_diario["cuenta_contable"] = df_diario.apply(
+                            lambda r: _normalizar_nombre_cuenta_select(r.get("cuenta_contable"), r.get("plan_cuentas")),
+                            axis=1,
+                        )
                         df_diario = df_diario.reset_index(drop=True)
 
                         st.info(f"Mostrando {len(df_diario)} registros para editar.")
@@ -19871,9 +19885,11 @@ elif opcion_menu == "📝 Asientos Contables":
                             "plan_cuentas": st.column_config.SelectboxColumn(
                                 "Plan Cuentas", options=opciones_cuentas, required=True
                             ),
-                            "cuenta_contable": st.column_config.TextColumn(
+                            "cuenta_contable": st.column_config.SelectboxColumn(
                                 "Cuenta Contable",
-                                help="Edición manual del nombre o concepto de la cuenta contable",
+                                options=opciones_nombres_cuentas,
+                                required=True,
+                                help="Seleccione el nombre de la cuenta contable desde el catálogo",
                             ),
                             "referencia": st.column_config.TextColumn("Referencia"),
                             "debe": st.column_config.NumberColumn("Debe", format="%,.2f", min_value=0.0),
@@ -19898,7 +19914,6 @@ elif opcion_menu == "📝 Asientos Contables":
                             )
                             if "plan_cuentas" in df_editado.columns:
                                 df_editado["plan_cuentas"] = df_editado["plan_cuentas"].apply(_normalizar_opcion_plan)
-                                # Solo completa cuenta_contable si quedó vacía; respeta lo escrito manualmente
                                 mask_vacia = df_editado["cuenta_contable"].astype(str).str.strip() == ""
                                 df_editado.loc[mask_vacia, "cuenta_contable"] = df_editado.loc[mask_vacia, "plan_cuentas"].apply(
                                     _extraer_nombre_cuenta
