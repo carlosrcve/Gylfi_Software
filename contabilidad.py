@@ -25724,13 +25724,13 @@ elif opcion_menu == "📝 Asientos Contables":
                 finally:
                     conn_tmp.close()
 
-              if flujo_cierre.startswith("Flujo 1"):
-                df_bal_tmp = generar_balance_profesional(
-                    db_actual,
-                    f_desde_cierre.strftime("%Y-%m-%d"),
-                    f_hasta_cierre.strftime("%Y-%m-%d"),
-                    sucursal,
-                )
+                if flujo_cierre.startswith("Flujo 1"):
+                    df_bal_tmp = generar_balance_profesional(
+                        db_actual,
+                        f_desde_cierre.strftime("%Y-%m-%d"),
+                        f_hasta_cierre.strftime("%Y-%m-%d"),
+                        sucursal,
+                    )
 
                 if df_bal_tmp is None or not hasattr(df_bal_tmp, "empty") or df_bal_tmp.empty:
                     st.info("ℹ️ No hay datos de asientos contables registrados para el rango de fechas seleccionado.")
