@@ -17999,6 +17999,202 @@ if opcion_menu == "🏠 Inicio":
                         st.subheader(f"📋 Detalle de Auditoría — {datos_efectivo.get('nombre_mes', '')} {datos_efectivo.get('ano', '')}")
                         st.dataframe(df_audit_mostrar, use_container_width=True)
 
+                        import html as _html
+
+                        _mes_aud = str(datos_efectivo.get("nombre_mes", "") or "").strip()
+                        _ano_aud = str(datos_efectivo.get("ano", "") or "").strip()
+                        _titulo_aud = f"Detalle de Auditoría — {_mes_aud} {_ano_aud}".strip(" —")
+
+                        _filas_html = []
+                        if isinstance(df_audit_mostrar, pd.DataFrame) and not df_audit_mostrar.empty:
+                            cols = list(df_audit_mostrar.columns)
+                            c_conc = cols[0]
+                            c_mont = cols[1] if len(cols) > 1 else cols[0]
+                            c_tipo = cols[2] if len(cols) > 2 else None
+
+                            for _, r in df_audit_mostrar.iterrows():
+                                concepto_raw = "" if r.get(c_conc) is None else str(r.get(c_conc)).strip()
+                                monto_raw = "" if r.get(c_mont) is None else str(r.get(c_mont)).strip()
+                                tipo_raw = "" if (not c_tipo or r.get(c_tipo) is None) else str(r.get(c_tipo)).strip().lower()
+
+                                # Fila separadora vacía
+                                if not concepto_raw and not monto_raw:
+                                    _filas_html.append('<tr class="fila-espacio"><td colspan="3"></td></tr>')
+                                    continue
+
+                                concepto_esc = _html.escape(concepto_raw)
+                                monto_esc = _html.escape(monto_raw)
+                                tipo_esc = _html.escape(r.get(c_tipo, "") if c_tipo else "")
+
+                                clase_fila = "fila-normal"
+                                if "sección" in tipo_raw or "seccion" in tipo_raw or concepto_raw.startswith(("1. ", "2. ", "3. ", "4. ")):
+                                    clase_fila = "fila-seccion"
+                                elif "total" in tipo_raw or concepto_raw.lower().startswith(("flujo neto", "incremento / disminución", "(=) efectivo")):
+                                    clase_fila = "fila-total"
+                                elif "resumen" in tipo_raw:
+                                    clase_fila = "fila-resumen"
+
+                                # Detectar número negativo para resaltarlo suave en rojo
+                                monto_limpio_num = monto_raw.replace(",", "").replace("Bs.", "").strip()
+                                es_negativo = monto_limpio_num.startswith("-")
+                                clase_monto = "monto negativo" if es_negativo else "monto"
+
+                                _filas_html.append(
+                                    f'<tr class="{clase_fila}">'
+                                    f'<td class="concepto">{concepto_esc}</td>'
+                                    f'<td class="{clase_monto}">{monto_esc}</td>'
+                                    f'<td class="tipo">{tipo_esc}</td>'
+                                    f"</tr>"
+                                )
+
+                        _html_auditoria = f"""
+                        <div class="auditoria-wrapper">
+                          <div class="auditoria-header">
+                            <span class="auditoria-badge">AUDITORÍA IFRS</span>
+                            <h3 class="auditoria-titulo">📋 {_html.escape(_titulo_aud)}</h3>
+                          </div>
+                          <div class="auditoria-tabla-container">
+                            <table class="auditoria-tabla">
+                              <thead>
+                                <tr>
+                                  <th class="col-concepto">Concepto / Cuenta</th>
+                                  <th class="col-monto">Monto (Bs.)</th>
+                                  <th class="col-tipo">Tipo de Actividad</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {"".join(_filas_html)}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+
+                        <style>
+                          .auditoria-wrapper {{
+                            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                            margin: 12px 0 20px 0;
+                            border: 1px solid #e2e8f0;
+                            border-radius: 10px;
+                            background: #ffffff;
+                            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+                            overflow: hidden;
+                          }}
+
+                          .auditoria-header {{
+                            display: flex;
+                            align-items: center;
+                            gap: 10px;
+                            padding: 14px 18px;
+                            background: #f8fafc;
+                            border-bottom: 1px solid #e2e8f0;
+                          }}
+
+                          .auditoria-badge {{
+                            font-size: 11px;
+                            font-weight: 700;
+                            letter-spacing: 0.05em;
+                            color: #1e3a8a;
+                            background: #dbeafe;
+                            padding: 4px 8px;
+                            border-radius: 6px;
+                          }}
+
+                          .auditoria-titulo {{
+                            margin: 0;
+                            font-size: 16px;
+                            font-weight: 700;
+                            color: #0f172a;
+                          }}
+
+                          .auditoria-tabla-container {{
+                            width: 100%;
+                            overflow-x: auto;
+                          }}
+
+                          .auditoria-tabla {{
+                            width: 100%;
+                            border-collapse: collapse;
+                            font-size: 13.5px;
+                            color: #1e293b;
+                          }}
+
+                          .auditoria-tabla thead th {{
+                            background: #0f172a;
+                            color: #f8fafc;
+                            font-weight: 600;
+                            padding: 10px 14px;
+                            text-align: left;
+                            border-bottom: 2px solid #1e293b;
+                          }}
+
+                          .auditoria-tabla thead th.col-monto {{
+                            text-align: right;
+                          }}
+
+                          .auditoria-tabla tbody td {{
+                            padding: 9px 14px;
+                            border-bottom: 1px solid #f1f5f9;
+                            vertical-align: middle;
+                          }}
+
+                          .auditoria-tabla tbody tr.fila-normal:hover {{
+                            background-color: #f8fafc;
+                          }}
+
+                          .auditoria-tabla tbody tr.fila-seccion td {{
+                            background-color: #eff6ff;
+                            color: #1e3a8a;
+                            font-weight: 700;
+                            border-top: 1px solid #bfdbfe;
+                            border-bottom: 1px solid #bfdbfe;
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                          }}
+
+                          .auditoria-tabla tbody tr.fila-total td {{
+                            background-color: #f1f5f9;
+                            color: #0f172a;
+                            font-weight: 700;
+                            border-top: 1.5px solid #94a3b8;
+                            border-bottom: 1.5px solid #94a3b8;
+                          }}
+
+                          .auditoria-tabla tbody tr.fila-resumen td {{
+                            font-weight: 600;
+                            background-color: #fcfcfd;
+                          }}
+
+                          .auditoria-tabla tbody tr.fila-espacio td {{
+                            height: 10px;
+                            padding: 0;
+                            background: transparent;
+                            border: none;
+                          }}
+
+                          .auditoria-tabla td.monto {{
+                            text-align: right;
+                            font-variant-numeric: tabular-nums;
+                            white-space: nowrap;
+                            font-weight: 500;
+                          }}
+
+                          .auditoria-tabla td.monto.negativo {{
+                            color: #b91c1c;
+                          }}
+
+                          .auditoria-tabla td.tipo {{
+                            color: #475569;
+                            font-size: 12.5px;
+                            white-space: nowrap;
+                          }}
+                        </style>
+                        """
+
+                        st.markdown("---")
+                        st.markdown(_html_auditoria, unsafe_allow_html=True)
+
+
+
                     pdf_efectivo = _generar_pdf_flujo_efectivo_cacheado(
                         emp_guardada_fe,
                         db_fe,
