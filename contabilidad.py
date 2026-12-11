@@ -11405,6 +11405,12 @@ def _es_cuenta_efectivo_detalle(codigo: str, nombre: str) -> bool:
     return False
 
 
+def _es_cuenta_depreciacion_balance(codigo: str, nombre: str) -> bool:
+    cod = str(codigo or "").strip().lower()
+    nom = str(nombre or "").strip().lower()
+    return "deprec" in nom or cod.startswith("6.1.1.04")
+
+
 def _clasificar_actividad_por_codigo(codigo: str, nombre: str) -> str:
     cod = str(codigo or "").strip()
     nom = str(nombre or "").strip().lower()
@@ -11543,6 +11549,10 @@ def calcular_flujo_efectivo_indirecto(conn, db_name, fecha_inicio, fecha_fin):
                 )
 
                 if _es_cuenta_efectivo_detalle(cod, nombre_cta):
+                    continue
+
+                # Excluir variaciones de depreciación en balance para no duplicar gasto_depreciacion
+                if _es_cuenta_depreciacion_balance(cod, nombre_cta):
                     continue
 
                 # Solo cuentas de balance (1, 2, 3) generan variación patrimonial/balance
