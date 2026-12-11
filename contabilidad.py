@@ -25505,8 +25505,45 @@ elif opcion_menu == "📝 Asientos Contables":
         pestanas_cierre = st.tabs(["Asiento de Cierre"])
 
         with pestanas_cierre[0]:
-            st.markdown("#### Asiento de Cierre")
+            st.markdown("#### Asiento de Cierre y Control de Período")
 
+            # 1. AQUÍ VA EL BLOQUE UNIFICADO (una sola vez al inicio)
+            anio_base = int(st.session_state.get("ejercicio_fiscal") or datetime.today().year)
+            es_admin = str(
+                st.session_state.get("rol_usuario") or st.session_state.get("rol") or "admin"
+            ).strip().lower() in ("admin", "administrador", "superadmin")
+
+            col_u1, col_u2, col_u3, col_u4 = st.columns(4)
+            f_desde_cierre = col_u1.date_input(
+                "Fecha Inicio Período",
+                value=st.session_state.get("cierre_f_desde", date(anio_base, 1, 1)),
+                key="cierre_f_desde_unificada",
+            )
+            f_hasta_cierre = col_u2.date_input(
+                "Fecha Cierre / Corte",
+                value=st.session_state.get("cierre_f_hasta", date(f_desde_cierre.year, 12, 31)),
+                key="cierre_f_hasta_unificada",
+            )
+            n_comp_cierre = col_u3.text_input(
+                "Nº Comprobante Cierre",
+                value=f"CIE-{f_hasta_cierre.year}",
+                key="cierre_comp_unificado",
+            )
+            cod_res_cierre = col_u4.text_input(
+                "Cuenta Resultado (Código 3...)",
+                value="3.1.3.01.001",
+                key="cierre_cod_res_unificado",
+            )
+
+            st.session_state["cierre_f_desde"] = f_desde_cierre
+            st.session_state["cierre_f_hasta"] = f_hasta_cierre
+            st.session_state["f_fin_global"] = f_hasta_cierre
+            anio_cierre_activo = int(f_hasta_cierre.year)
+
+            if f_desde_cierre > f_hasta_cierre:
+                st.warning("⚠️ La fecha de inicio no puede ser mayor que la fecha de cierre.")
+
+            # 2. DEBAJO YA VIENEN TUS TABS / FLUJOS USANDO ESTAS MISMAS VARIABLES
             flujo_cierre = st.radio(
                 "Selecciona el flujo de cierre:",
                 [
@@ -25687,63 +25724,72 @@ elif opcion_menu == "📝 Asientos Contables":
                 finally:
                     conn_tmp.close()
 
-            if flujo_cierre.startswith("Flujo 1"):
+              if flujo_cierre.startswith("Flujo 1"):
                 df_bal_tmp = generar_balance_profesional(
                     db_actual,
                     f_desde_cierre.strftime("%Y-%m-%d"),
                     f_hasta_cierre.strftime("%Y-%m-%d"),
-                    sucursal
+                    sucursal,
                 )
 
-                if df_bal_tmp is None or not hasattr(df_bal_tmp, 'empty') or df_bal_tmp.empty:
+                if df_bal_tmp is None or not hasattr(df_bal_tmp, "empty") or df_bal_tmp.empty:
                     st.info("ℹ️ No hay datos de asientos contables registrados para el rango de fechas seleccionado.")
                 else:
                     renombres_tmp = {}
-                    if 'Código' in df_bal_tmp.columns: renombres_tmp['Código'] = 'codigo'
-                    if 'Plan' in df_bal_tmp.columns: renombres_tmp['Plan'] = 'nombre'
-                    if 'plan_cuentas' in df_bal_tmp.columns: renombres_tmp['plan_cuentas'] = 'nombre'
+                    if "Código" in df_bal_tmp.columns:
+                        renombres_tmp["Código"] = "codigo"
+                    if "Plan" in df_bal_tmp.columns:
+                        renombres_tmp["Plan"] = "nombre"
+                    if "plan_cuentas" in df_bal_tmp.columns:
+                        renombres_tmp["plan_cuentas"] = "nombre"
                     if renombres_tmp:
                         df_bal_tmp = df_bal_tmp.rename(columns=renombres_tmp)
 
-                    columnas_necesarias = ['codigo', 'nombre', 'Saldo Inicial', 'Debe', 'Haber', 'Saldo Final', 'nivel']
+                    columnas_necesarias = ["codigo", "nombre", "Saldo Inicial", "Debe", "Haber", "Saldo Final", "nivel"]
                     faltantes = [c for c in columnas_necesarias if c not in df_bal_tmp.columns]
 
                     if faltantes:
                         st.error(f"❌ Error de estructura: Faltan las columnas {faltantes} en el resultado del balance.")
                     else:
                         df_display_cierre = df_bal_tmp[columnas_necesarias].copy()
-                        df_display_cierre['Cuenta'] = df_display_cierre.apply(
-                            lambda x: f"{'    ' * (int(x['nivel'])-1)}{x['nombre']}", axis=1
+                        df_display_cierre["Cuenta"] = df_display_cierre.apply(
+                            lambda x: f"{'    ' * (int(x['nivel']) - 1)}{x['nombre']}", axis=1
                         )
 
                         st.dataframe(
                             df_display_cierre.style.format({
-                                'Saldo Inicial': formato_contable,
-                                'Debe': formato_contable,
-                                'Haber': formato_contable,
-                                'Saldo Final': formato_contable
+                                "Saldo Inicial": formato_contable,
+                                "Debe": formato_contable,
+                                "Haber": formato_contable,
+                                "Saldo Final": formato_contable,
                             }).apply(estilo_balance, axis=1),
-                            column_order=['codigo', 'Cuenta', 'Saldo Inicial', 'Debe', 'Haber', 'Saldo Final'],
-                            use_container_width=True, height=500, hide_index=True
+                            column_order=["codigo", "Cuenta", "Saldo Inicial", "Debe", "Haber", "Saldo Final"],
+                            use_container_width=True,
+                            height=500,
+                            hide_index=True,
                         )
 
-                        fila_sigma = df_display_cierre[df_display_cierre['codigo'] == 'Σ']
+                        fila_sigma = df_display_cierre[df_display_cierre["codigo"] == "Σ"]
                         if not fila_sigma.empty:
                             t = fila_sigma.iloc[0]
-                            t_inicial = float(t['Saldo Inicial'])
-                            t_debe = float(t['Debe'])
-                            t_haber = float(t['Haber'])
-                            t_final = float(t['Saldo Final'])
+                            t_inicial = float(t["Saldo Inicial"])
+                            t_debe = float(t["Debe"])
+                            t_haber = float(t["Haber"])
+                            t_final = float(t["Saldo Final"])
                         else:
                             t_inicial = t_debe = t_haber = t_final = 0.0
 
                         utilidad_neta = 0.0
+                        df_cierre_2026 = pd.DataFrame()
+                        utilidad_2026 = 0.0
+
                         if not df_plan_tmp.empty:
                             cod_res_limpio = cod_res_cierre.strip()
                             match_res = df_plan_tmp[df_plan_tmp["codigo"].astype(str).str.strip() == cod_res_limpio]
                             nom_res_cierre = match_res.iloc[0]["nombre"] if not match_res.empty else "Resultado del Ejercicio"
 
-                            df_cierre_f1, utilidad_neta = cerrar_cuentas_detalle_2026(
+                            # Asiento de cierre (usa las mismas f_desde_cierre y f_hasta_cierre)
+                            df_cierre_2026, utilidad_2026 = cerrar_cuentas_detalle_2026(
                                 db_name=db_actual,
                                 df_plan=df_plan_tmp,
                                 fecha_inicio_2026=f_desde_cierre,
@@ -25752,9 +25798,11 @@ elif opcion_menu == "📝 Asientos Contables":
                                 codigo_resultado=cod_res_limpio,
                                 nombre_resultado=nom_res_cierre,
                                 sucursal_sel=sucursal,
-                                referencia_cierre=f"CIERRE-{f_hasta_cierre.year}",
+                                referencia_cierre=f"CIERRE-{anio_cierre_activo}",
                             )
-                            st.session_state["df_cierre_generado"] = df_cierre_f1
+                            utilidad_neta = utilidad_2026
+                            st.session_state["df_cierre_generado"] = df_cierre_2026
+                            st.session_state["df_cierre_2026"] = df_cierre_2026
 
                         st.markdown("### 📊 Resumen Patrimonial y Resultado del Período")
                         m1, m2, m3, m4, m5 = st.columns(5)
@@ -25764,7 +25812,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         m4.metric("Saldo Final", formato_contable(t_final))
                         m5.metric(
                             "Utilidad Neta" if utilidad_neta >= 0 else "Pérdida Neta",
-                            formato_contable(abs(utilidad_neta))
+                            formato_contable(abs(utilidad_neta)),
                         )
 
                         if abs(t_final) < 0.01:
@@ -25772,6 +25820,20 @@ elif opcion_menu == "📝 Asientos Contables":
                         else:
                             st.error(f"❌ Descuadre detectado: {formato_contable(t_final)}")
 
+                        # Cierre total del administrador (bloquea todo el rango unificado en todas las tablas)
+                        if es_admin and "modulos_anio" in locals() and "nuevo_estado" in locals() and modulos_anio:
+                            for nombre_mod in modulos_anio:
+                                cfg = TABLAS_CIERRE_CONFIG[nombre_mod]
+                                n = _aplicar_bloqueo_rango(
+                                    conn,
+                                    db_actual,
+                                    cfg["tabla"],
+                                    cfg["col_fecha"],
+                                    cfg["col_bloqueo"],
+                                    f_desde_cierre,
+                                    f_hasta_cierre,
+                                    nuevo_estado,
+                                )
             else:
                 # --- SEGUNDO FLUJO: CIERRE DE CUENTAS 4, 5, 6, 7 Y 8 DE DETALLE -> CUENTA 3... ---
                 if df_plan_tmp.empty:
