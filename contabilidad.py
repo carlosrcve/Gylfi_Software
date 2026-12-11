@@ -17955,19 +17955,6 @@ if opcion_menu == "🏠 Inicio":
                     m3.metric("Flujo Inversión", f"Bs. {f_inv_val:,.2f}")
                     m4.metric("Flujo Financiamiento", f"Bs. {f_fin_val:,.2f}", delta=f"Neto: Bs. {c_neto_val:,.2f}")
                     st.markdown("---")
-                    if detalle_112:
-                        st.markdown("#### Desglose Cuentas 1.1.2.01.001 a 1.1.2.01.010")
-                        df_112 = pd.DataFrame(detalle_112).rename(columns={
-                            "codigo": "Código",
-                            "nombre": "Cuenta",
-                            "saldo_inicial": "Saldo Inicial (Bs.)",
-                            "saldo_final": "Saldo Final (Bs.)",
-                            "variacion": "Variación (Bs.)",
-                            "impacto_efectivo": "Efecto Flujo (Bs.)",
-                        })
-                        st.dataframe(df_112, use_container_width=True)
-
-                    st.markdown("---")
                     st.subheader("📊 Conciliación y Saldos de Efectivo")
 
                     col_s1, col_s2, col_s3 = st.columns(3)
