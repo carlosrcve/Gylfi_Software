@@ -17996,9 +17996,6 @@ if opcion_menu == "🏠 Inicio":
                         df_audit_mostrar[col_m] = df_audit_mostrar[col_m].apply(_formatear_num_audit)
 
                         st.markdown("---")
-                        st.subheader(f"📋 Detalle de Auditoría — {datos_efectivo.get('nombre_mes', '')} {datos_efectivo.get('ano', '')}")
-                        st.dataframe(df_audit_mostrar, use_container_width=True)
-
                         import html as _html
 
                         _mes_aud = str(datos_efectivo.get("nombre_mes", "") or "").strip()
