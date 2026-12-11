@@ -17954,21 +17954,7 @@ if opcion_menu == "🏠 Inicio":
                     m2.metric("Flujo Operación", f"Bs. {f_op_val:,.2f}")
                     m3.metric("Flujo Inversión", f"Bs. {f_inv_val:,.2f}")
                     m4.metric("Flujo Financiamiento", f"Bs. {f_fin_val:,.2f}", delta=f"Neto: Bs. {c_neto_val:,.2f}")
-
                     st.markdown("---")
-                    st.subheader("🧾 Variación de Cuentas por Cobrar Comerciales")
-                    cxc1, cxc2, cxc3 = st.columns(3)
-                    with cxc1:
-                        st.metric("CxC Comerciales Inicial", f"Bs. {s_ini_cxc_val:,.2f}")
-                    with cxc2:
-                        st.metric("CxC Comerciales Final", f"Bs. {s_fin_cxc_val:,.2f}")
-                    with cxc3:
-                        st.metric(
-                            "Variación CxC Comerciales",
-                            f"Bs. {var_cxc_val:,.2f}",
-                            delta=f"Efecto efectivo: Bs. {imp_cxc_val:,.2f}",
-                        )
-
                     if detalle_112:
                         st.markdown("#### Desglose Cuentas 1.1.2.01.001 a 1.1.2.01.010")
                         df_112 = pd.DataFrame(detalle_112).rename(columns={
