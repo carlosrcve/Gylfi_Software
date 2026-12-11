@@ -11363,14 +11363,64 @@ def generar_pdf_flujo_caja_detallado(nombre_empresa, datos_flujo, cpc_info=None)
     buffer.seek(0)
     return buffer.getvalue()
 
+from datetime import date, datetime
 import pandas as pd
-import streamlit as str_lit
-from datetime import datetime
+
+
+def _cargar_cuentas_detalle_bd(conn, db_name):
+    """
+    Carga exclusivamente las cuentas con tipo = 'Detalle' desde `{db_name}`.plan_cuentas.
+    """
+    sql = f"""
+        SELECT codigo, nombre, nivel, padre
+        FROM `{db_name}`.plan_cuentas
+        WHERE LOWER(TRIM(tipo)) = 'detalle'
+    """
+    df_cat = pd.read_sql(sql, conn)
+    if df_cat is None or df_cat.empty:
+        return pd.DataFrame(columns=["codigo", "nombre", "nivel", "padre"])
+
+    df_cat.columns = [str(c).strip().lower() for c in df_cat.columns]
+    df_cat["codigo"] = df_cat["codigo"].fillna("").astype(str).str.strip()
+    df_cat["nombre"] = df_cat["nombre"].fillna("").astype(str).str.strip()
+    df_cat["padre"] = df_cat["padre"].fillna("").astype(str).str.strip()
+    df_cat["nivel"] = pd.to_numeric(df_cat["nivel"], errors="coerce").fillna(0).astype(int)
+    return df_cat[df_cat["codigo"] != ""].drop_duplicates(subset=["codigo"], keep="first")
+
+
+def _extraer_codigo_asiento(plan_val):
+    texto = "" if plan_val is None else str(plan_val).strip()
+    if not texto or texto.lower() in ("none", "nan", "null"):
+        return ""
+    return texto.split(" - ", 1)[0].strip()
+
+
+def _es_cuenta_efectivo_detalle(codigo: str, nombre: str) -> bool:
+    cod = str(codigo or "").strip()
+    nom = str(nombre or "").strip().lower()
+    if cod.startswith("1.1.1"):
+        return True
+    if any(k in nom for k in ("caja", "banco", "efectivo", "equivalentes")):
+        return True
+    return False
+
+
+def _clasificar_actividad_por_codigo(codigo: str, nombre: str) -> str:
+    cod = str(codigo or "").strip()
+    nom = str(nombre or "").strip().lower()
+
+    if any(k in nom for k in ("vehículo", "vehiculo", "chery", "propiedad, planta", "ppe", "binance", "divisa", "inversion", "inversión")):
+        return "Inversión"
+    if cod.startswith(("2.2", "3.")) and not cod.startswith("3.1.1"):
+        return "Financiación"
+    if any(k in nom for k in ("crédito vehículo", "credito vehiculo", "préstamo", "prestamo", "financiamiento")):
+        return "Financiación"
+    return "Operación"
+
 
 def calcular_flujo_efectivo_indirecto(conn, db_name, fecha_inicio, fecha_fin):
     """
-    Motor IFRS 100% Dinámico y Autónomo.
-    Calcula el Flujo de Efectivo por el Método Indirecto estrictamente con las cuentas mapeadas.
+    Motor IFRS Dinámico basado en cuentas tipo 'Detalle' de `{db_name}`.plan_cuentas.
     """
     utilidad_neta = 0.0
     gasto_depreciacion = 0.0
@@ -11381,11 +11431,7 @@ def calcular_flujo_efectivo_indirecto(conn, db_name, fecha_inicio, fecha_fin):
     retencion_islr = 0.0
     credito_cashea = 0.0
     cxp_accionistas = 0.0
-    cxp_accionistas_2 = 0.0  # Cuenta 2.2.2.01
-
-    vehiculos_inversion = 0.0
-    divisas_binance = 0.0
-    credito_vehiculo_val = 0.0
+    cxp_accionistas_2 = 0.0
 
     flujo_operacion = 0.0
     flujo_inversion = 0.0
@@ -11411,7 +11457,7 @@ def calcular_flujo_efectivo_indirecto(conn, db_name, fecha_inicio, fecha_fin):
         }
         nombre_mes = meses_es.get(mes_num, "")
 
-        # 1. Saldo de bancos desde MySQL
+        # 1. Saldo inicial y final de bancos desde saldos_bancarios
         query_sb = f"""
             SELECT saldo_inicial, saldo_final
             FROM `{db_name}`.saldos_bancarios
@@ -11424,8 +11470,6 @@ def calcular_flujo_efectivo_indirecto(conn, db_name, fecha_inicio, fecha_fin):
             saldo_inicial_bancos = float(s_ini_col.sum()) if not s_ini_col.empty else 0.0
             saldo_final_bancos = float(s_fin_col.sum()) if not s_fin_col.empty else 0.0
 
-        from datetime import date
-
         try:
             import streamlit as st
             anio_fiscal = int(st.session_state.get("ejercicio_fiscal") or ano or date.today().year)
@@ -11435,7 +11479,11 @@ def calcular_flujo_efectivo_indirecto(conn, db_name, fecha_inicio, fecha_fin):
         fecha_corte_fuente = datetime(anio_fiscal, 5, 1)
         tabla_fuente = "saldos_iniciales" if dt_ini < fecha_corte_fuente else "asientos_contables"
 
-        # 2. Leer todos los movimientos del mes de MySQL
+        # 2. Cargar cuentas tipo 'Detalle' y movimientos del mes
+        df_detalle = _cargar_cuentas_detalle_bd(conn, db_name)
+        codigos_detalle = set(df_detalle["codigo"].tolist()) if not df_detalle.empty else set()
+        mapa_nombres_detalle = dict(zip(df_detalle["codigo"], df_detalle["nombre"])) if not df_detalle.empty else {}
+
         query_asientos = f"""
             SELECT plan_cuentas, cuenta_contable, debe, haber, fecha
             FROM `{db_name}`.`{tabla_fuente}`
@@ -11443,169 +11491,166 @@ def calcular_flujo_efectivo_indirecto(conn, db_name, fecha_inicio, fecha_fin):
         """
         df = pd.read_sql(query_asientos, conn, params=(ano, mes_num))
 
+        filas_op = []
+        filas_inv = []
+        filas_fin = []
+        var_op_cuentas = 0.0
+
         if df is not None and not df.empty:
             df["debe"] = pd.to_numeric(df["debe"], errors="coerce").fillna(0.0)
             df["haber"] = pd.to_numeric(df["haber"], errors="coerce").fillna(0.0)
-            df["plan_cuentas"] = df["plan_cuentas"].astype(str).str.strip()
-            df["cuenta_lower"] = df["cuenta_contable"].astype(str).str.lower()
+            df["_cod"] = df["plan_cuentas"].apply(_extraer_codigo_asiento)
+            df["_nom_asiento"] = df["cuenta_contable"].fillna("").astype(str).str.strip()
 
-            # --- Utilidad Neta Estándar (Clases 4, 5, 6, 7, 8) ---
-            c4 = df[df["plan_cuentas"].str.startswith("4")]["haber"].sum() - df[df["plan_cuentas"].str.startswith("4")]["debe"].sum()
-            c5 = df[df["plan_cuentas"].str.startswith("5")]["debe"].sum() - df[df["plan_cuentas"].str.startswith("5")]["haber"].sum()
-            c6 = df[df["plan_cuentas"].str.startswith("6")]["debe"].sum() - df[df["plan_cuentas"].str.startswith("6")]["haber"].sum()
-            c7 = df[df["plan_cuentas"].str.startswith("7")]["haber"].sum() - df[df["plan_cuentas"].str.startswith("7")]["debe"].sum()
-            c8 = df[df["plan_cuentas"].str.startswith("8")]["debe"].sum() - df[df["plan_cuentas"].str.startswith("8")]["haber"].sum()
-
+            # Utilidad Neta (Clases 4 a 8)
+            c4 = df[df["_cod"].str.startswith("4")]["haber"].sum() - df[df["_cod"].str.startswith("4")]["debe"].sum()
+            c5 = df[df["_cod"].str.startswith("5")]["debe"].sum() - df[df["_cod"].str.startswith("5")]["haber"].sum()
+            c6 = df[df["_cod"].str.startswith("6")]["debe"].sum() - df[df["_cod"].str.startswith("6")]["haber"].sum()
+            c7 = df[df["_cod"].str.startswith("7")]["haber"].sum() - df[df["_cod"].str.startswith("7")]["debe"].sum()
+            c8 = df[df["_cod"].str.startswith("8")]["debe"].sum() - df[df["_cod"].str.startswith("8")]["haber"].sum()
             utilidad_neta = float(c4 - c5 - c6 + c7 - c8)
 
-            # --- A. Depreciación ---
+            # Depreciación (ajuste no monetario en Operación)
             dep_df = df[
-                df["plan_cuentas"].str.startswith("6.1.1.04") |
-                df["cuenta_lower"].str.contains("deprec", na=False)
+                df["_cod"].str.startswith("6.1.1.04")
+                | df["_nom_asiento"].str.lower().str.contains("deprec", na=False)
             ]
             if not dep_df.empty:
                 gasto_depreciacion = abs(float((dep_df["debe"] - dep_df["haber"]).sum()))
 
-            # --- B. CxC Accionista Jean Marco (1.1.5.01.001) ---
-            jm_df = df[df["plan_cuentas"].str.startswith("1.1.5.01.001")]
-            if not jm_df.empty:
-                cxc_jean = -float((jm_df["debe"] - jm_df["haber"]).sum())
+            # Agrupar movimientos por código de cuenta
+            agg = (
+                df[df["_cod"] != ""]
+                .groupby("_cod", as_index=False)
+                .agg(
+                    debe=("debe", "sum"),
+                    haber=("haber", "sum"),
+                    nom_fallback=("_nom_asiento", "first"),
+                )
+            )
 
-            # --- C. CxC Accionista Sandra Arroyo (1.1.5.01.002) ---
-            sa_df = df[df["plan_cuentas"].str.startswith("1.1.5.01.002")]
-            if not sa_df.empty:
-                cxc_sandra = -float((sa_df["debe"] - sa_df["haber"]).sum())
+            for _, row in agg.iterrows():
+                cod = str(row["_cod"]).strip()
 
-            # --- D. Anticipo a Proveedores (1.1.6) ---
-            ant_df = df[df["plan_cuentas"].str.startswith("1.1.6")]
-            if not ant_df.empty:
-                anticipo_proveedores = -float((ant_df["debe"] - ant_df["haber"]).sum())
+                # Solo procesa cuentas tipo 'Detalle' del plan de cuentas
+                if codigos_detalle and cod not in codigos_detalle:
+                    continue
 
-            # --- E. Proveedores Nacionales (2.1.1) ---
-            prov_df = df[df["plan_cuentas"].str.startswith("2.1.1") & ~df["plan_cuentas"].str.startswith("2.1.1.01.002")]
-            if not prov_df.empty:
-                proveedores_nacionales = float((prov_df["haber"] - prov_df["debe"]).sum())
+                nombre_cta = (
+                    mapa_nombres_detalle.get(cod)
+                    or str(row["nom_fallback"] or "").strip()
+                    or cod
+                )
 
-            # --- F. Retención ISLR Proveedores (2.1.2.01) ---
-            islr_df = df[df["plan_cuentas"].str.startswith("2.1.2.01")]
-            if not islr_df.empty:
-                retencion_islr = float((islr_df["haber"] - islr_df["debe"]).sum())
+                if _es_cuenta_efectivo_detalle(cod, nombre_cta):
+                    continue
 
-            # --- G. Crédito Cashea (2.1.3.01) ---
-            cashea_df = df[df["plan_cuentas"].str.startswith("2.1.3.01")]
-            if not cashea_df.empty:
-                credito_cashea = float((cashea_df["haber"] - cashea_df["debe"]).sum())
+                # Solo cuentas de balance (1, 2, 3) generan variación patrimonial/balance
+                if not cod.startswith(("1", "2", "3")):
+                    continue
 
-            # --- H. Cuentas por Pagar Accionistas (2.2.1.01 y 2.2.2.01) ---
-            cxp_acc_df = df[df["plan_cuentas"].str.startswith("2.2.1.01")]
-            if not cxp_acc_df.empty:
-                cxp_accionistas = float((cxp_acc_df["haber"] - cxp_acc_df["debe"]).sum())
+                debe_cta = float(row["debe"])
+                haber_cta = float(row["haber"])
 
-            cxp_acc_df_2 = df[df["plan_cuentas"].str.startswith("2.2.2.01")]
-            if not cxp_acc_df_2.empty:
-                cxp_accionistas_2 = float((cxp_acc_df_2["haber"] - cxp_acc_df_2["debe"]).sum())
+                if cod.startswith("1"):
+                    impacto_ef = -float(debe_cta - haber_cta)
+                else:
+                    if cod.startswith("3.1.1"):
+                        continue
+                    impacto_ef = float(haber_cta - debe_cta)
 
-            # --- I. Inversión ---
-            veh_df = df[df["cuenta_lower"].str.contains("chery", na=False) | df["cuenta_lower"].str.contains("vehículo", na=False)]
-            if not veh_df.empty:
-                vehiculos_inversion = -abs(float((veh_df["debe"] - veh_df["haber"]).sum()))
+                if round(impacto_ef, 2) == 0.0:
+                    continue
 
-            bin_df = df[df["cuenta_lower"].str.contains("binance", na=False) | df["cuenta_lower"].str.contains("divisa", na=False)]
-            if not bin_df.empty:
-                divisas_binance = -abs(float((bin_df["debe"] - bin_df["haber"]).sum()))
+                actividad = _clasificar_actividad_por_codigo(cod, nombre_cta)
+                etiqueta = f"Variación {cod} - {nombre_cta}"
+                monto_red = round(impacto_ef, 2)
 
-            flujo_inversion = vehiculos_inversion + divisas_binance
+                if actividad == "Inversión":
+                    flujo_inversion += impacto_ef
+                    filas_inv.append((etiqueta, monto_red))
+                elif actividad == "Financiación":
+                    flujo_financiamiento += impacto_ef
+                    filas_fin.append((etiqueta, monto_red))
+                    if cod.startswith("2.2.1.01"):
+                        cxp_accionistas += impacto_ef
+                    elif cod.startswith("2.2.2.01"):
+                        cxp_accionistas_2 += impacto_ef
+                else:
+                    var_op_cuentas += impacto_ef
+                    filas_op.append((etiqueta, monto_red))
+                    if cod.startswith("1.1.5.01.001"):
+                        cxc_jean += impacto_ef
+                    elif cod.startswith("1.1.5.01.002"):
+                        cxc_sandra += impacto_ef
+                    elif cod.startswith("1.1.6"):
+                        anticipo_proveedores += impacto_ef
+                    elif cod.startswith("2.1.1") and not cod.startswith("2.1.1.01.002"):
+                        proveedores_nacionales += impacto_ef
+                    elif cod.startswith("2.1.2.01"):
+                        retencion_islr += impacto_ef
+                    elif cod.startswith("2.1.3.01"):
+                        credito_cashea += impacto_ef
 
-            # --- J. Financiamiento ---
-            cred_veh_df = df[
-                df["cuenta_lower"].str.contains("crédito vehículo", na=False) |
-                (df["plan_cuentas"].str.startswith("3") & ~df["plan_cuentas"].str.startswith("3.1.1"))
-            ]
-            if not cred_veh_df.empty:
-                credito_vehiculo_val = float((cred_veh_df["haber"] - cred_veh_df["debe"]).sum())
+        flujo_operacion = float(utilidad_neta + gasto_depreciacion + var_op_cuentas)
+        flujo_inversion = float(flujo_inversion)
+        flujo_financiamiento = float(flujo_financiamiento)
+        variacion_efectivo = float(flujo_operacion + flujo_inversion + flujo_financiamiento)
+        saldo_final_calculado = float(saldo_inicial_bancos + variacion_efectivo)
 
-            flujo_financiamiento = credito_vehiculo_val + cxp_accionistas + cxp_accionistas_2
+        conceptos = [
+            "1. ACTIVIDADES DE OPERACIÓN",
+            "Utilidad (Ganancia) Neta del Ejercicio",
+            "(+) Depreciación de Propiedades, Planta y Equipo",
+        ]
+        montos = ["", f"{utilidad_neta:,.2f}", f"{gasto_depreciacion:,.2f}"]
+        tipos = ["Sección", "Operación", "Operación"]
 
-        # =========================================================================
-        # CONSOLIDACIÓN DEL FLUJO INDIRECTO LIMPIO
-        # =========================================================================
-        flujo_operacion = (
-            utilidad_neta +
-            gasto_depreciacion +
-            cxc_jean +
-            cxc_sandra +
-            anticipo_proveedores +
-            proveedores_nacionales +
-            retencion_islr +
-            credito_cashea
-        )
+        for lbl, val in filas_op:
+            conceptos.append(lbl)
+            montos.append(f"{val:,.2f}")
+            tipos.append("Operación")
 
-        variacion_efectivo = flujo_operacion + flujo_inversion + flujo_financiamiento
-        saldo_final_calculado = saldo_inicial_bancos + variacion_efectivo
+        conceptos.extend(["Flujo Neto de Efectivo por Actividades de Operación", "", "2. ACTIVIDADES DE INVERSIÓN"])
+        montos.extend([f"{flujo_operacion:,.2f}", "", ""])
+        tipos.extend(["Total Sección", "Espacio", "Sección"])
+
+        for lbl, val in filas_inv:
+            conceptos.append(lbl)
+            montos.append(f"{val:,.2f}")
+            tipos.append("Inversión")
+
+        conceptos.extend(["Flujo Neto de Efectivo por Actividades de Inversión", "", "3. ACTIVIDADES DE FINANCIAMIENTO"])
+        montos.extend([f"{flujo_inversion:,.2f}", "", ""])
+        tipos.extend(["Total Sección", "Espacio", "Sección"])
+
+        for lbl, val in filas_fin:
+            conceptos.append(lbl)
+            montos.append(f"{val:,.2f}")
+            tipos.append("Financiación")
+
+        conceptos.extend([
+            "Flujo Neto de Efectivo por Actividades de Financiamiento",
+            "",
+            "4. RESUMEN Y CONCILIACIÓN",
+            "Incremento / Disminución Neta del Efectivo",
+            "(+) Efectivo y Equivalentes de Efectivo al Inicio del Ejercicio",
+            "(=) Efectivo y Equivalentes de Efectivo al Final del Ejercicio",
+        ])
+        montos.extend([
+            f"{flujo_financiamiento:,.2f}",
+            "",
+            "",
+            f"{variacion_efectivo:,.2f}",
+            f"{saldo_inicial_bancos:,.2f}",
+            f"{saldo_final_calculado:,.2f}",
+        ])
+        tipos.extend(["Total Sección", "Espacio", "Sección", "Resumen", "Resumen", "Total Final"])
 
         df_audit = pd.DataFrame({
-            "Concepto / Cuenta": [
-                "1. ACTIVIDADES DE OPERACIÓN",
-                "Utilidad (Ganancia) Neta del Ejercicio",
-                "(+) Depreciación de Propiedades, Planta y Equipo",
-                "(-) Aumento en Cuenta por Cobrar Accionista Jean Marco",
-                "(-) Aumento en Cuenta por Cobrar Accionista Sandra Arroyo",
-                "(-) Aumento en Anticipo Proveedores",
-                "(+) Aumento en Proveedores Nacionales",
-                "(+) Aumento en Retencion ISLR Proveedores",
-                "(-) Disminución / Variación en Credito Cashea",
-                "Flujo Neto de Efectivo por Actividades de Operación",
-                "",
-                "2. ACTIVIDADES DE INVERSIÓN",
-                "(-) Adquisición de Vehículo (Chery Arauca 2018)",
-                "(-) Compra de Divisas (Colocación en Binance)",
-                "Flujo Neto de Efectivo por Actividades de Inversión",
-                "",
-                "3. ACTIVIDADES DE FINANCIAMIENTO",
-                "(+) Obtención de Deuda Financiera (Credito Vehiculo)",
-                "(+) Aumento en Cuentas por Pagar Accionsitas (2.2.1.01)",
-                "(+) Aumento en Otras Cuentas por Pagar (2.2.2.01)",
-                "Flujo Neto de Efectivo por Actividades de Financiamiento",
-                "",
-                "4. RESUMEN Y CONCILIACIÓN",
-                "Incremento / Disminución Neta del Efectivo",
-                "(+) Efectivo y Equivalentes de Efectivo al Inicio del Ejercicio",
-                "(=) Efectivo y Equivalentes de Efectivo al Final del Ejercicio"
-            ],
-            "Monto (Bs.)": [
-                "",
-                f"{utilidad_neta:,.2f}",
-                f"{gasto_depreciacion:,.2f}",
-                f"{cxc_jean:,.2f}",
-                f"{cxc_sandra:,.2f}",
-                f"{anticipo_proveedores:,.2f}",
-                f"{proveedores_nacionales:,.2f}",
-                f"{retencion_islr:,.2f}",
-                f"{credito_cashea:,.2f}",
-                f"{flujo_operacion:,.2f}",
-                "",
-                "",
-                f"{vehiculos_inversion:,.2f}",
-                f"{divisas_binance:,.2f}",
-                f"{flujo_inversion:,.2f}",
-                "",
-                "",
-                f"{credito_vehiculo_val:,.2f}",
-                f"{cxp_accionistas:,.2f}",
-                f"{cxp_accionistas_2:,.2f}",
-                f"{flujo_financiamiento:,.2f}",
-                "",
-                "",
-                f"{variacion_efectivo:,.2f}",
-                f"{saldo_inicial_bancos:,.2f}",
-                f"{saldo_final_calculado:,.2f}"
-            ],
-            "Tipo de Actividad": [
-                "Sección", "Operación", "Operación", "Operación", "Operación", "Operación", "Operación", "Operación", "Operación", "Total Sección",
-                "Espacio", "Sección", "Inversión", "Inversión", "Total Sección",
-                "Espacio", "Sección", "Financiación", "Financiación", "Financiación", "Total Sección",
-                "Espacio", "Sección", "Resumen", "Resumen", "Total Final"
-            ]
+            "Concepto / Cuenta": conceptos,
+            "Monto (Bs.)": montos,
+            "Tipo de Actividad": tipos,
         })
 
     except Exception as e:
@@ -17360,7 +17405,7 @@ if opcion_menu == "🏠 Inicio":
     else:
         st.warning("⚠️ Selecciona una empresa para ver los indicadores cambiarios.")
     
-    # --- FLUJO DE CAJA ---
+    # --- FLUJO DE CAJA ----- Estado de Flujo de Efectivo (Método Indirecto)---
     st.divider()
     import datetime as dt_mod
     from datetime import datetime, date
@@ -17641,6 +17686,8 @@ if opcion_menu == "🏠 Inicio":
             "variacion_cxc": 0.0,
             "impacto_efectivo_cxc": 0.0,
             "detalle_112_01": [],
+            "variacion_112_01_rango": 0.0,
+            "impacto_efectivo_112_01_rango": 0.0,
         }
         conn_fe = None
         try:
@@ -17652,12 +17699,12 @@ if opcion_menu == "🏠 Inicio":
             if not isinstance(raw, dict):
                 return defaults
 
-            u_neta = _safe_float(raw.get("utilidad_neta"), 0.0)
-            f_op = _safe_float(raw.get("flujo_operacion"), 0.0)
-            f_inv = _safe_float(raw.get("flujo_inversion"), 0.0)
-            f_fin = _safe_float(raw.get("flujo_financiamiento"), 0.0)
+            u_neta = round(_safe_float(raw.get("utilidad_neta"), 0.0), 2)
+            f_op = round(_safe_float(raw.get("flujo_operacion"), 0.0), 2)
+            f_inv = round(_safe_float(raw.get("flujo_inversion"), 0.0), 2)
+            f_fin = round(_safe_float(raw.get("flujo_financiamiento"), 0.0), 2)
 
-            s_ini_bco = _safe_float(raw.get("saldo_inicial_bancos"), 0.0)
+            s_ini_bco = round(_safe_float(raw.get("saldo_inicial_bancos"), 0.0), 2)
 
             var_raw = raw.get("variacion_efectivo")
             c_neto_raw = raw.get("cambio_neto_efectivo")
@@ -17665,115 +17712,46 @@ if opcion_menu == "🏠 Inicio":
             if s_fin_raw is None:
                 s_fin_raw = raw.get("saldo_final")
 
-            var_ef = _safe_float(var_raw, round(f_op + f_inv + f_fin, 2))
-            c_neto = _safe_float(c_neto_raw, var_ef)
-            s_fin_calc = _safe_float(s_fin_raw, round(s_ini_bco + var_ef, 2))
+            var_ef = round(_safe_float(var_raw, f_op + f_inv + f_fin), 2)
+            c_neto = round(_safe_float(c_neto_raw, var_ef), 2)
+            s_fin_calc = round(_safe_float(s_fin_raw, s_ini_bco + var_ef), 2)
 
-            datos_cxc = _calcular_variacion_cxc_comerciales(db_nombre, f_ini_str, f_fin_str)
-            s_ini_cxc = (
-                _safe_float(raw.get("saldo_inicial_cxc"), datos_cxc.get("saldo_inicial_cxc", 0.0))
-                if raw.get("saldo_inicial_cxc") is not None
-                else datos_cxc.get("saldo_inicial_cxc", 0.0)
+            datos_cxc = _calcular_variacion_cxc_comerciales(db_nombre, f_ini_str, f_fin_str) or {}
+            s_ini_cxc = round(
+                _safe_float(raw.get("saldo_inicial_cxc"), datos_cxc.get("saldo_inicial_cxc", 0.0)),
+                2,
             )
-            s_fin_cxc = (
-                _safe_float(raw.get("saldo_final_cxc"), datos_cxc.get("saldo_final_cxc", 0.0))
-                if raw.get("saldo_final_cxc") is not None
-                else datos_cxc.get("saldo_final_cxc", 0.0)
+            s_fin_cxc = round(
+                _safe_float(raw.get("saldo_final_cxc"), datos_cxc.get("saldo_final_cxc", 0.0)),
+                2,
             )
-            var_cxc_raw = raw.get("variacion_cxc")
-            if var_cxc_raw is None:
-                var_cxc_raw = raw.get("variacion_cxc_comerciales")
-            var_cxc = (
-                _safe_float(var_cxc_raw, datos_cxc.get("variacion_cxc", 0.0))
-                if var_cxc_raw is not None
-                else datos_cxc.get("variacion_cxc", 0.0)
-            )
+            var_cxc_source = raw.get("variacion_cxc")
+            if var_cxc_source is None:
+                var_cxc_source = raw.get("variacion_cxc_comerciales")
+            if var_cxc_source is None:
+                var_cxc_source = datos_cxc.get("variacion_cxc", 0.0)
+            var_cxc = round(_safe_float(var_cxc_source, 0.0), 2)
             imp_cxc = round(-var_cxc, 2)
 
-            rango_112 = _obtener_variaciones_cxc_rango(db_nombre, f_ini_str, f_fin_str)
+            rango_112 = _obtener_variaciones_cxc_rango(db_nombre, f_ini_str, f_fin_str) or {}
             filas_112 = rango_112.get("filas_detalle", [])
-            imp_112 = _safe_float(rango_112.get("impacto_efectivo_total"), 0.0)
-            var_112 = _safe_float(rango_112.get("variacion_total"), 0.0)
-
-            # Sincroniza var_ef y s_fin_calc con lo que realmente queda en df_audit
-            # Aplica dinámicamente el impacto de las cuentas 1.1.2.01.xxx en df_audit y en los totales
-            aplicar_112 = (not raw.get("incluye_112_01_rango", False)) and (round(imp_112, 2) != 0.0)
-            if aplicar_112:
-                f_op = round(f_op + imp_112, 2)
-                c_neto = round(f_op + f_inv + f_fin, 2)
-                var_ef = c_neto
-                s_fin_calc = round(s_ini_bco + var_ef, 2)
+            imp_112 = round(_safe_float(rango_112.get("impacto_efectivo_total"), 0.0), 2)
+            var_112 = round(_safe_float(rango_112.get("variacion_total"), 0.0), 2)
 
             out = dict(raw)
-            df_audit = raw.get("df_audit")
-            if isinstance(df_audit, pd.DataFrame) and not df_audit.empty:
-                df_audit = df_audit.copy()
-                col_concepto = df_audit.columns[0]
-                col_monto = df_audit.columns[1] if len(df_audit.columns) > 1 else "Monto (Bs.)"
-                col_tipo = df_audit.columns[2] if len(df_audit.columns) > 2 else "Tipo de Actividad"
-
-                if filas_112:
-                    existentes_str = " ".join(df_audit[col_concepto].astype(str).tolist())
-                    nuevas_filas = []
-                    for item in filas_112:
-                        if item["codigo"] not in existentes_str:
-                            nuevas_filas.append({
-                                col_concepto: f"(-) Variación {item['codigo']} - {item['nombre']}",
-                                col_monto: item["impacto_efectivo"],
-                                col_tipo: "Operación",
-                            })
-
-                    if nuevas_filas:
-                        df_nuevas = pd.DataFrame(nuevas_filas)
-                        idx_cierre_op = df_audit.index[
-                            df_audit[col_concepto]
-                            .astype(str)
-                            .str.contains("Flujo Neto de Efectivo por Actividades de Operación", case=False, na=False)
-                        ].tolist()
-
-                        if idx_cierre_op:
-                            pos = idx_cierre_op[0]
-                            df_audit = pd.concat(
-                                [df_audit.iloc[:pos], df_nuevas, df_audit.iloc[pos:]],
-                                ignore_index=True,
-                            )
-                        else:
-                            df_audit = pd.concat([df_audit, df_nuevas], ignore_index=True)
-
-                if aplicar_112:
-                    mask_op = df_audit[col_concepto].astype(str).str.contains(
-                        "Flujo Neto de Efectivo por Actividades de Operación", case=False, na=False
-                    )
-                    if mask_op.any():
-                        idx_op = df_audit.index[mask_op][-1]
-                        df_audit.loc[idx_op, col_monto] = round(
-                            _safe_float(df_audit.loc[idx_op, col_monto], 0.0) + imp_112, 2
-                        )
-
-                    mask_inc = df_audit[col_concepto].astype(str).str.contains(
-                        "Incremento / Disminución Neta del Efectivo", case=False, na=False
-                    )
-                    if mask_inc.any():
-                        idx_inc = df_audit.index[mask_inc][-1]
-                        df_audit.loc[idx_inc, col_monto] = round(var_ef, 2)
-
-                    mask_ef_final = df_audit[col_concepto].astype(str).str.contains(
-                        "Efectivo y Equivalentes de Efectivo al Final del Ejercicio", case=False, na=False
-                    )
-                    if mask_ef_final.any():
-                        idx_final = df_audit.index[mask_ef_final][-1]
-                        df_audit.loc[idx_final, col_monto] = round(s_fin_calc, 2)
-
-                out["df_audit"] = df_audit
+            if isinstance(raw.get("df_audit"), pd.DataFrame):
+                out["df_audit"] = raw["df_audit"].copy()
 
             out["utilidad_neta"] = u_neta
             out["flujo_operacion"] = f_op
             out["flujo_inversion"] = f_inv
             out["flujo_financiamiento"] = f_fin
             out["cambio_neto_efectivo"] = c_neto
-            out["saldo_inicial_bancos"] = s_ini_bco
             out["variacion_efectivo"] = var_ef
+            out["saldo_inicial_bancos"] = s_ini_bco
             out["saldo_final_calculado"] = s_fin_calc
+            out["saldo_final_bancos"] = s_fin_calc
+            out["efectivo_final_calculado"] = s_fin_calc
             out["saldo_inicial_cxc"] = s_ini_cxc
             out["saldo_final_cxc"] = s_fin_cxc
             out["variacion_cxc"] = var_cxc
@@ -17914,7 +17892,7 @@ if opcion_menu == "🏠 Inicio":
 
     st.divider()
 
-    # --- 2. ESTADO DE FLUJO DE EFECTIVO (IFRS / VEN-NIF) ---
+    # --- 2. ESTADO DE FLUJO DE EFECTIVO (IFRS / VEN-NIF) (Método Indirecto)---#
     st.markdown("### 📊 Estado de Flujo de Efectivo (Método Indirecto)")
     st.info(
         "Este reporte ajusta la utilidad neta con partidas que no implican efectivo y variaciones en el capital de trabajo, "
