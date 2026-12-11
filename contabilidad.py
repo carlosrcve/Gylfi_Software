@@ -11408,7 +11408,13 @@ def _es_cuenta_efectivo_detalle(codigo: str, nombre: str) -> bool:
 def _es_cuenta_depreciacion_balance(codigo: str, nombre: str) -> bool:
     cod = str(codigo or "").strip().lower()
     nom = str(nombre or "").strip().lower()
-    return "deprec" in nom or cod.startswith("6.1.1.04")
+    return (
+        cod.startswith(("1.2.1.02", "6.1.1.04"))
+        or "deprec" in nom
+        or "depre acum" in nom
+        or "depreciacion acum" in nom
+        or "depreciación acum" in nom
+    )
 
 
 def _clasificar_actividad_por_codigo(codigo: str, nombre: str) -> str:
@@ -11542,17 +11548,15 @@ def calcular_flujo_efectivo_indirecto(conn, db_name, fecha_inicio, fecha_fin):
                 if codigos_detalle and cod not in codigos_detalle:
                     continue
 
-                nombre_cta = (
-                    mapa_nombres_detalle.get(cod)
-                    or str(row["nom_fallback"] or "").strip()
-                    or cod
-                )
+                nom_cat = str(mapa_nombres_detalle.get(cod) or "").strip()
+                nom_mov = str(row["nom_fallback"] or "").strip()
+                nombre_cta = nom_cat or nom_mov or cod
 
-                if _es_cuenta_efectivo_detalle(cod, nombre_cta):
+                if _es_cuenta_efectivo_detalle(cod, nombre_cta) or _es_cuenta_efectivo_detalle(cod, nom_mov):
                     continue
 
                 # Excluir variaciones de depreciación en balance para no duplicar gasto_depreciacion
-                if _es_cuenta_depreciacion_balance(cod, nombre_cta):
+                if _es_cuenta_depreciacion_balance(cod, nombre_cta) or _es_cuenta_depreciacion_balance(cod, nom_mov):
                     continue
 
                 # Solo cuentas de balance (1, 2, 3) generan variación patrimonial/balance
