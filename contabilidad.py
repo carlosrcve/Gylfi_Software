@@ -28660,8 +28660,15 @@ elif opcion_menu == "📚 Libros Fiscales":
                                         lc.fecha_operacion AS fecha_operacion,
                                         NULL AS id_sec,
                                         lc.rif AS rif_retenido,
-                                        COALESCE(p.razon_social, lc.proveedor, 'PROVEEDOR NO ENCONTRADO') AS proveedor_nombre,
-                                        COALESCE(p.direccion_fiscal, 'DIRECCIÓN NO REGISTRADA') AS proveedor_direccion,
+                                        COALESCE(
+                                            p.razon_social COLLATE utf8mb4_unicode_ci,
+                                            lc.proveedor COLLATE utf8mb4_unicode_ci,
+                                            'PROVEEDOR NO ENCONTRADO' COLLATE utf8mb4_unicode_ci
+                                        ) AS proveedor_nombre,
+                                        COALESCE(
+                                            p.direccion_fiscal COLLATE utf8mb4_unicode_ci,
+                                            'DIRECCIÓN NO REGISTRADA' COLLATE utf8mb4_unicode_ci
+                                        ) AS proveedor_direccion,
                                         lc.n_factura AS numero_factura,
                                         lc.n_control AS numero_control,
                                         NULL AS codigo_concepto,
@@ -28673,12 +28680,12 @@ elif opcion_menu == "📚 Libros Fiscales":
                                     FROM libro_compras lc
                                     LEFT JOIN (
                                         SELECT
-                                            TRIM(REPLACE(REPLACE(rif, '-', ''), ' ', '')) AS rif_limpio,
-                                            MAX(razon_social) AS razon_social,
-                                            MAX(direccion_fiscal) AS direccion_fiscal
+                                            TRIM(REPLACE(REPLACE(rif, '-', ''), ' ', '')) COLLATE utf8mb4_unicode_ci AS rif_limpio,
+                                            MAX(razon_social COLLATE utf8mb4_unicode_ci) AS razon_social,
+                                            MAX(direccion_fiscal COLLATE utf8mb4_unicode_ci) AS direccion_fiscal
                                         FROM proveedores
-                                        GROUP BY TRIM(REPLACE(REPLACE(rif, '-', ''), ' ', ''))
-                                    ) p ON TRIM(REPLACE(REPLACE(lc.rif, '-', ''), ' ', '')) = p.rif_limpio
+                                        GROUP BY TRIM(REPLACE(REPLACE(rif, '-', ''), ' ', '')) COLLATE utf8mb4_unicode_ci
+                                    ) p ON TRIM(REPLACE(REPLACE(lc.rif, '-', ''), ' ', '')) COLLATE utf8mb4_unicode_ci = p.rif_limpio
                                     WHERE (
                                         lc.retencion_islr_realizada = 0
                                         OR lc.retencion_islr_realizada IS NULL
@@ -28920,8 +28927,7 @@ elif opcion_menu == "📚 Libros Fiscales":
                 if st.button("➕ Registrar otra retención", key=f"islr_btn_otra_{db_segura_islr}"):
                     st.session_state[k_islr_pdf_listo] = False
                     st.session_state[k_islr_datos_pdf] = None
-                    st.rerun()
-
+            st.rerun()
 
 
             with tab3:
