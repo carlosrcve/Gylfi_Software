@@ -28927,7 +28927,7 @@ elif opcion_menu == "📚 Libros Fiscales":
                 if st.button("➕ Registrar otra retención", key=f"islr_btn_otra_{db_segura_islr}"):
                     st.session_state[k_islr_pdf_listo] = False
                     st.session_state[k_islr_datos_pdf] = None
-            st.rerun()
+                    st.rerun()
 
 
             with tab3:
