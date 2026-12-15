@@ -23261,11 +23261,21 @@ elif opcion_menu == "📝 Asientos Contables":
                                 for _, row in df_ops_activas.iterrows()
                             }
 
-                            k_op_sel = f"op_id_seleccionada_tab3_{db_actual}"
+                            k_op_sel = f"op_sel_tab3_{db_actual}"
                             if k_op_sel not in st.session_state or st.session_state[k_op_sel] not in opciones_op_ids:
                                 st.session_state[k_op_sel] = opciones_op_ids[0]
 
                             idx_op_actual = opciones_op_ids.index(st.session_state[k_op_sel])
+
+                            # Contador por rerun para evitar DuplicateKeyError si el bloque se invoca más de una vez
+                            _dup_key = f"_cnt_select_op_tab3_{db_actual}"
+                            _dup_idx = st.session_state.get(_dup_key, 0)
+                            st.session_state[_dup_key] = _dup_idx + 1
+                            key_selectbox_op = (
+                                f"select_op_cruce_tab3_{db_actual}"
+                                if _dup_idx == 0
+                                else f"select_op_cruce_tab3_{db_actual}_{_dup_idx}"
+                            )
 
                             col_sel_op, col_btn_ref = st.columns([4.2, 1])
                             with col_sel_op:
@@ -23274,12 +23284,12 @@ elif opcion_menu == "📝 Asientos Contables":
                                     options=opciones_op_ids,
                                     index=idx_op_actual,
                                     format_func=lambda oid: mapa_op_labels.get(oid, f"ID: {oid}"),
-                                    key=f"select_op_cruce_tab3_{db_actual}",
+                                    key=key_selectbox_op,
                                 )
                                 st.session_state[k_op_sel] = int(selected_op_id)
                             with col_btn_ref:
                                 st.markdown("<br>", unsafe_allow_html=True)
-                                if st.button("🔄 Actualizar", key=f"btn_refrescar_ops_tab3_{db_actual}", use_container_width=True):
+                                if st.button("🔄 Actualizar", key=f"btn_refrescar_ops_tab3_{db_actual}_{_dup_idx}", use_container_width=True):
                                     cargar_datos_conciliacion_opt.clear()
                                     st.rerun()
 
