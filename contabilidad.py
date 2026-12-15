@@ -23167,11 +23167,112 @@ elif opcion_menu == "📝 Asientos Contables":
                                             cargar_datos_conciliacion_opt.clear()
                                             st.session_state[f"op_sel_tab3_{db_actual}"] = int(fila_op_sel["id"])
                                             st.rerun()
-                    except Exception as err_bm:
-                        st.error(f"❌ Error al guardar en banco_movimientos: {err_bm}")
+                                    except Exception as err_bm:
+                                        st.error(f"❌ Error al guardar en banco_movimientos: {err_bm}")
+                                    finally:
+                                        if conn_bm:
+                                            conn_bm.close()
+
+        with col_btn_p2:
+            if st.button("💾 Guardar Asiento en Libro Diario y Conciliar", type="primary", key=f"btn_guardar_asiento_diario_{db_actual}", use_container_width=True):
+                monto_a_pagar = round(float(monto_abono), 2)
+                if not referencia_bancaria:
+                    st.warning("⚠️ Asegúrate de haber ingresado la referencia bancaria.")
+                elif not lista_bancos_detalle or "No hay cuentas" in cta_banco_salida:
+                    st.error("⚠️ Debes seleccionar una cuenta bancaria válida.")
+                elif monto_a_pagar <= 0 or monto_a_pagar > saldo_disp + 0.01:
+                    st.warning("⚠️ El monto del abono debe ser mayor a 0 y no superar el saldo pendiente.")
+                elif _existe_abono_similar(fila_op_sel["observaciones"], referencia_bancaria, monto_a_pagar):
+                    st.warning("⚠️ Ya existe un abono registrado en esta orden con esa misma referencia bancaria y monto.")
+                else:
+                    conn_update = None
+                    try:
+                        conn_update = conectar_db(db_actual)
+                        if conn_update:
+                            with conn_update.cursor() as cursor_m:
+                                nuevo_saldo = max(0.0, round(saldo_disp - monto_a_pagar, 2))
+                                nuevo_estado = "Conciliado" if nuevo_saldo <= 0.005 else "Pago Parcial"
+
+                                n_fact_val = str(fila_op_sel["nro_factura"])
+                                prov_nombre_val = str(fila_op_sel["proveedor"])
+                                num_abono_seguro, n_comp_fallback = _obtener_siguiente_comp(
+                                    fila_op_sel["observaciones"],
+                                    n_fact_val,
+                                    num_abono_actual,
+                                )
+                                n_comp_asiento = obtener_comprobante_factura(conn_update, db_actual, fila_op_sel, n_comp_fallback)
+                                desc_asiento = f"Abono #{num_abono_seguro} a {prov_nombre_val} - Factura {n_fact_val}"
+
+                                nueva_obs = _construir_nueva_observacion(
+                                    fila_op_sel["observaciones"],
+                                    num_abono_seguro,
+                                    str(fecha_pago_real),
+                                    referencia_bancaria,
+                                    monto_a_pagar,
+                                    n_comp_asiento,
+                                    info_banco_prev["nombre"],
+                                )
+
+                                query_asiento_pago = """
+                                    INSERT INTO asientos_contables (
+                                        n_comprobante, descripcion, fecha, plan_cuentas,
+                                        cuenta_contable, referencia, debe, haber, bloqueado
+                                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0)
+                                """
+                                cursor_m.execute(
+                                    query_asiento_pago,
+                                    (
+                                        n_comp_asiento,
+                                        desc_asiento,
+                                        str(fecha_pago_real),
+                                        "2.1.1.01.001",
+                                        "Proveedores Nacionales",
+                                        referencia_bancaria,
+                                        monto_a_pagar,
+                                        0.00,
+                                    ),
+                                )
+                                cursor_m.execute(
+                                    query_asiento_pago,
+                                    (
+                                        n_comp_asiento,
+                                        desc_asiento,
+                                        str(fecha_pago_real),
+                                        info_banco_prev["codigo"],
+                                        info_banco_prev["nombre"],
+                                        referencia_bancaria,
+                                        0.00,
+                                        monto_a_pagar,
+                                    ),
+                                )
+                                cursor_m.execute(
+                                    """
+                                    UPDATE ordenes_pago
+                                    SET referencia_banco = %s,
+                                        fecha_pago = %s,
+                                        estado = %s,
+                                        observaciones = %s
+                                    WHERE id = %s AND empresa_db = %s
+                                    """,
+                                    (
+                                        referencia_bancaria,
+                                        str(fecha_pago_real),
+                                        nuevo_estado,
+                                        nueva_obs,
+                                        int(fila_op_sel["id"]),
+                                        str(db_actual),
+                                    ),
+                                )
+                                conn_update.commit()
+
+                            cargar_datos_conciliacion_opt.clear()
+                            st.session_state[f"op_sel_tab3_{db_actual}"] = int(fila_op_sel["id"])
+                            st.rerun()
+                    except Exception as ex_m:
+                        st.error(f"❌ Error al registrar el asiento contable: {ex_m}")
                     finally:
-                        if conn_bm:
-                            conn_bm.close()
+                        if conn_update:
+                            conn_update.close()
 
         with col_btn_p2:
             if st.button("💾 Guardar Asiento en Libro Diario y Conciliar", type="primary", key=f"btn_guardar_asiento_diario_{db_actual}", use_container_width=True):
