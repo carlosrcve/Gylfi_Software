@@ -23623,7 +23623,7 @@ elif opcion_menu == "📝 Asientos Contables":
                 if conn_conc:
                     query_conciliados = """
                         SELECT op.id,
-                               COALESCE(NULLIF(TRIM(op.proveedor), ''), p.nombre, 'Sin Proveedor') AS proveedor,
+                               COALESCE(p.nombre, 'Sin Proveedor') AS proveedor,
                                op.nro_factura,
                                op.monto_neto,
                                op.referencia_banco,
