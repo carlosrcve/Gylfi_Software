@@ -23613,9 +23613,6 @@ elif opcion_menu == "📝 Asientos Contables":
                                                 st.rerun()
                                         except Exception as ex_m:
                                             st.error(f"❌ Error al registrar el asiento contable: {ex_m}")
-            finally:
-                if conn_update:
-                    conn_update.close()
                     else:
                         st.info("🎉 ¡Excelente! No hay órdenes de pago con saldo pendiente por conciliar.")
                 else:
