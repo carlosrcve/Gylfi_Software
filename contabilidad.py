@@ -23489,7 +23489,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                                 st.rerun()
                                         except Exception as err_bm:
                                             st.error(f"❌ Error al guardar en banco_movimientos: {err_bm}")
-                                            
+
                             with col_btn_p2:
                                 if st.button("💾 Guardar Asiento en Libro Diario y Conciliar", type="primary", key=f"btn_guardar_asiento_diario_{db_actual}", use_container_width=True):
                                     monto_a_pagar = round(float(monto_abono), 2)
@@ -23776,6 +23776,9 @@ elif opcion_menu == "📝 Asientos Contables":
                     )
                 else:
                     st.info("ℹ️ No hay pagos conciliados registrados para el rango de fechas seleccionado.")
+
+            except Exception as e:
+                st.error(f"Error en el módulo de conciliación: {e}")
 
         with tab4:
             st.markdown("### ✏️ Modificar y Actualizar Registros")
