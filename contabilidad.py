@@ -22903,7 +22903,7 @@ elif opcion_menu == "📝 Asientos Contables":
                     return fallback_comp
 
 
-                                @st.cache_data(ttl=300, show_spinner=False)
+                @st.cache_data(ttl=300, show_spinner=False)
                 def cargar_datos_conciliacion_opt(empresa):
                     b_lista, b_dict, df_ops_pend = [], {}, None
                     try:
