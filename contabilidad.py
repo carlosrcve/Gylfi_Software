@@ -23417,7 +23417,12 @@ elif opcion_menu == "📝 Asientos Contables":
                             col_btn_p1, col_btn_p2 = st.columns(2)
 
                             with col_btn_p1:
-                                if st.button("📥 Registrar Movimiento en Banco", type="secondary", key=f"btn_guardar_banco_mov_{db_actual}", use_container_width=True):
+                                if st.button(
+                                    "📥 Registrar Movimiento en Banco",
+                                    type="secondary",
+                                    key=f"btn_guardar_banco_mov_{db_actual}",
+                                    use_container_width=True,
+                                ):
                                     monto_a_pagar = round(float(monto_abono), 2)
                                     if not referencia_bancaria:
                                         st.warning("⚠️ Debes introducir obligatoriamente la referencia bancaria del estado de cuenta.")
@@ -23426,6 +23431,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                     elif _existe_abono_similar(fila_op_sel["observaciones"], referencia_bancaria, monto_a_pagar):
                                         st.warning("⚠️ Ya existe un abono registrado en esta orden con esa misma referencia bancaria y monto.")
                                     else:
+                                        conn_bm = None
                                         try:
                                             conn_bm = conectar_db(db_actual)
                                             if conn_bm:
@@ -23496,15 +23502,22 @@ elif opcion_menu == "📝 Asientos Contables":
                                                     )
                                                     conn_bm.commit()
 
-                                                conn_bm.close()
                                                 cargar_datos_conciliacion_opt.clear()
                                                 st.session_state[f"op_id_seleccionada_tab3_{db_actual}"] = int(fila_op_sel["id"])
                                                 st.rerun()
                                         except Exception as err_bm:
                                             st.error(f"❌ Error al guardar en banco_movimientos: {err_bm}")
+                                        finally:
+                                            if conn_bm:
+                                                conn_bm.close()
 
                             with col_btn_p2:
-                                if st.button("💾 Guardar Asiento en Libro Diario y Conciliar", type="primary", key=f"btn_guardar_asiento_diario_{db_actual}", use_container_width=True):
+                                if st.button(
+                                    "💾 Guardar Asiento en Libro Diario y Conciliar",
+                                    type="primary",
+                                    key=f"btn_guardar_asiento_diario_{db_actual}",
+                                    use_container_width=True,
+                                ):
                                     monto_a_pagar = round(float(monto_abono), 2)
                                     if not referencia_bancaria:
                                         st.warning("⚠️ Asegúrate de haber ingresado la referencia bancaria.")
@@ -23515,6 +23528,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                     elif _existe_abono_similar(fila_op_sel["observaciones"], referencia_bancaria, monto_a_pagar):
                                         st.warning("⚠️ Ya existe un abono registrado en esta orden con esa misma referencia bancaria y monto.")
                                     else:
+                                        conn_update = None
                                         try:
                                             conn_update = conectar_db(db_actual)
                                             if conn_update:
@@ -23594,12 +23608,14 @@ elif opcion_menu == "📝 Asientos Contables":
                                                     )
                                                     conn_update.commit()
 
-                                                conn_update.close()
                                                 cargar_datos_conciliacion_opt.clear()
                                                 st.session_state[f"op_id_seleccionada_tab3_{db_actual}"] = int(fila_op_sel["id"])
                                                 st.rerun()
                                         except Exception as ex_m:
                                             st.error(f"❌ Error al registrar el asiento contable: {ex_m}")
+            finally:
+                if conn_update:
+                    conn_update.close()
                     else:
                         st.info("🎉 ¡Excelente! No hay órdenes de pago con saldo pendiente por conciliar.")
                 else:
