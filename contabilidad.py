@@ -23677,11 +23677,49 @@ elif opcion_menu == "📝 Asientos Contables":
                         sel_ope_label = st.selectbox(
                             "Selecciona la Orden de Pago a modificar de la lista superior:",
                             list(dict_ope.keys()),
-                            key="sel_ope_edit_full"
+                            key="sel_ope_edit_full",
                         )
 
                         fila_ope = dict_ope[sel_ope_label]
-                        id_ope_sel = fila_ope['id']
+                        id_ope_sel = fila_ope["id"]
+
+                        # Cargar proveedores desde `{db_actual}.proveedores` ordenados por razon_social
+                        lista_proveedores_op = []
+                        mapa_prov_rif = {}
+                        conn_prov_op = conectar_db(db_actual)
+                        if conn_prov_op:
+                            try:
+                                df_prov_op = pd.read_sql(
+                                    f"""
+                                    SELECT rif, razon_social
+                                    FROM `{db_actual}`.proveedores
+                                    WHERE razon_social IS NOT NULL AND TRIM(razon_social) != ''
+                                    ORDER BY razon_social ASC
+                                    """,
+                                    conn_prov_op,
+                                )
+                                if df_prov_op is not None and not df_prov_op.empty:
+                                    for _, rp in df_prov_op.iterrows():
+                                        rs = str(rp.get("razon_social") or "").strip()
+                                        rf = str(rp.get("rif") or "").strip()
+                                        if rs and rs not in lista_proveedores_op:
+                                            lista_proveedores_op.append(rs)
+                                            mapa_prov_rif[rs] = rf
+                            finally:
+                                conn_prov_op.close()
+
+                        proveedor_actual_op = str(fila_ope.get("proveedor") or "").strip()
+                        if proveedor_actual_op and proveedor_actual_op not in lista_proveedores_op:
+                            lista_proveedores_op.insert(0, proveedor_actual_op)
+
+                        if not lista_proveedores_op:
+                            lista_proveedores_op = [proveedor_actual_op or ""]
+
+                        idx_prov_op = (
+                            lista_proveedores_op.index(proveedor_actual_op)
+                            if proveedor_actual_op in lista_proveedores_op
+                            else 0
+                        )
 
                         with st.form(f"form_editar_orden_pago_{id_ope_sel}"):
                             st.markdown(
@@ -23690,22 +23728,55 @@ elif opcion_menu == "📝 Asientos Contables":
                                 f"**Fecha Emisión Actual:** {fila_ope['fecha_emision']}"
                             )
 
+                            nuevo_proveedor_op = st.selectbox(
+                                "Proveedor (Razón Social)",
+                                options=lista_proveedores_op,
+                                index=idx_prov_op,
+                                key=f"prov_op_edit_{id_ope_sel}",
+                            )
+
                             col_eo1, col_eo2 = st.columns(2)
                             with col_eo1:
-                                fecha_actual_parseada = pd.to_datetime(fila_ope['fecha_emision']).date() if pd.notnull(fila_ope['fecha_emision']) else datetime.date.today()
+                                fecha_actual_parseada = (
+                                    pd.to_datetime(fila_ope["fecha_emision"]).date()
+                                    if pd.notnull(fila_ope["fecha_emision"])
+                                    else datetime.date.today()
+                                )
                                 nueva_fecha_emision = st.date_input("Fecha de Emisión", value=fecha_actual_parseada)
 
-                                nuevo_nro_fact = st.text_input("Número de Factura", value=fila_ope['nro_factura'] or "").strip()
-                                nuevo_monto_bruto = st.number_input("Monto Bruto", value=float(fila_ope['monto_bruto']), min_value=0.00, step=100.00, format="%.2f")
+                                nuevo_nro_fact = st.text_input("Número de Factura", value=fila_ope["nro_factura"] or "").strip()
+                                nuevo_monto_bruto = st.number_input(
+                                    "Monto Bruto",
+                                    value=float(fila_ope["monto_bruto"]),
+                                    min_value=0.00,
+                                    step=100.00,
+                                    format="%.2f",
+                                )
                             with col_eo2:
-                                nueva_ret_islr = st.number_input("Retención ISLR", value=float(fila_ope['retencion_islr']), min_value=0.00, step=10.00, format="%.2f")
-                                nueva_ret_iva = st.number_input("Retención IVA", value=float(fila_ope['retencion_iva']), min_value=0.00, step=10.00, format="%.2f")
+                                nueva_ret_islr = st.number_input(
+                                    "Retención ISLR",
+                                    value=float(fila_ope["retencion_islr"]),
+                                    min_value=0.00,
+                                    step=10.00,
+                                    format="%.2f",
+                                )
+                                nueva_ret_iva = st.number_input(
+                                    "Retención IVA",
+                                    value=float(fila_ope["retencion_iva"]),
+                                    min_value=0.00,
+                                    step=10.00,
+                                    format="%.2f",
+                                )
 
                                 opciones_estado_op = ["pendiente", "procesada", "pagada", "anulada"]
                                 estado_actual_limpio = str(fila_ope.get("estado") or "pendiente").strip().lower()
                                 if estado_actual_limpio and estado_actual_limpio not in opciones_estado_op:
                                     opciones_estado_op.append(estado_actual_limpio)
-                                idx_estado_op = opciones_estado_op.index(estado_actual_limpio) if estado_actual_limpio in opciones_estado_op else 0
+                                idx_estado_op = (
+                                    opciones_estado_op.index(estado_actual_limpio)
+                                    if estado_actual_limpio in opciones_estado_op
+                                    else 0
+                                )
 
                                 nuevo_estado_op = st.selectbox(
                                     "Estado de la Orden",
@@ -23717,7 +23788,7 @@ elif opcion_menu == "📝 Asientos Contables":
                             nuevo_neto_calc = nuevo_monto_bruto - nueva_ret_islr - nueva_ret_iva
                             st.info(f"💵 **Nuevo Monto Neto Calculado:** {nuevo_neto_calc:,.2f}")
 
-                            nuevas_obs = st.text_area("Observaciones", value=fila_ope['observaciones'] or "", height=120).strip()
+                            nuevas_obs = st.text_area("Observaciones", value=fila_ope["observaciones"] or "", height=120).strip()
 
                             col_bop1, col_bop2 = st.columns(2)
                             with col_bop1:
@@ -23728,27 +23799,32 @@ elif opcion_menu == "📝 Asientos Contables":
                             if btn_act_op:
                                 try:
                                     estado_a_guardar = str(nuevo_estado_op or "pendiente").strip().lower()
+                                    proveedor_a_guardar = str(nuevo_proveedor_op or "").strip()
 
                                     conn_uop = conectar_db(db_actual)
                                     with conn_uop.cursor() as cur_uop:
-                                        cur_uop.execute("""
-                                            UPDATE ordenes_pago 
-                                            SET fecha_emision = %s, nro_factura = %s, monto_bruto = %s,
+                                        cur_uop.execute(
+                                            """
+                                            UPDATE ordenes_pago
+                                            SET proveedor = %s, fecha_emision = %s, nro_factura = %s, monto_bruto = %s,
                                                 retencion_islr = %s, retencion_iva = %s, monto_neto = %s,
                                                 observaciones = %s, estado = %s
                                             WHERE id = %s AND empresa_db = %s
-                                        """, (
-                                            str(nueva_fecha_emision),
-                                            nuevo_nro_fact,
-                                            nuevo_monto_bruto,
-                                            nueva_ret_islr,
-                                            nueva_ret_iva,
-                                            nuevo_neto_calc,
-                                            nuevas_obs,
-                                            estado_a_guardar,
-                                            id_ope_sel,
-                                            str(db_actual)
-                                        ))
+                                            """,
+                                            (
+                                                proveedor_a_guardar,
+                                                str(nueva_fecha_emision),
+                                                nuevo_nro_fact,
+                                                nuevo_monto_bruto,
+                                                nueva_ret_islr,
+                                                nueva_ret_iva,
+                                                nuevo_neto_calc,
+                                                nuevas_obs,
+                                                estado_a_guardar,
+                                                id_ope_sel,
+                                                str(db_actual),
+                                            ),
+                                        )
                                         conn_uop.commit()
                                     conn_uop.close()
                                     cargar_datos_edicion.clear()
@@ -23757,7 +23833,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                     if "cargar_datos_maestros_optimizados" in globals() and hasattr(cargar_datos_maestros_optimizados, "clear"):
                                         cargar_datos_maestros_optimizados.clear()
                                     st.cache_data.clear()
-                                    st.success(f"✅ ¡Orden de pago actualizada con éxito! Estado actual: {estado_a_guardar}")
+                                    st.success(f"✅ ¡Orden de pago actualizada con éxito! Proveedor: {proveedor_a_guardar} | Estado actual: {estado_a_guardar}")
                                     st.rerun()
                                 except Exception as ex_uop:
                                     st.error(f"❌ Error al actualizar la orden: {ex_uop}")
@@ -23766,7 +23842,10 @@ elif opcion_menu == "📝 Asientos Contables":
                                 try:
                                     conn_dop = conectar_db(db_actual)
                                     with conn_dop.cursor() as cur_dop:
-                                        cur_dop.execute("DELETE FROM ordenes_pago WHERE id = %s AND empresa_db = %s", (id_ope_sel, str(db_actual)))
+                                        cur_dop.execute(
+                                            "DELETE FROM ordenes_pago WHERE id = %s AND empresa_db = %s",
+                                            (id_ope_sel, str(db_actual)),
+                                        )
                                         conn_dop.commit()
                                     conn_dop.close()
                                     cargar_datos_edicion.clear()
@@ -23779,7 +23858,6 @@ elif opcion_menu == "📝 Asientos Contables":
                                     st.rerun()
                                 except Exception as ex_dop:
                                     st.error(f"❌ Error al eliminar la orden: {ex_dop}")
-
                         # ==========================================
                         # 🧩 GESTIÓN PUNTUAL DE ABONOS / PAGOS PARCIALES
                         # ==========================================
