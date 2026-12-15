@@ -22924,7 +22924,7 @@ elif opcion_menu == "📝 Asientos Contables":
 
                             query_pendientes = """
                                 SELECT op.id,
-                                       COALESCE(NULLIF(TRIM(op.proveedor), ''), p.nombre, 'Sin Proveedor') AS proveedor,
+                                       COALESCE(p.nombre, 'Sin Proveedor') AS proveedor,
                                        p.rif,
                                        p.banco AS banco_prov,
                                        p.nro_cuenta AS cuenta_prov,
