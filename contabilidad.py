@@ -23208,7 +23208,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                 st.session_state["op_id_seleccionada_tab3"] = int(selected_op_id)
                             with col_btn_ref:
                                 st.markdown("<br>", unsafe_allow_html=True)
-                                if st.button("🔄 Actualizar", key="btn_refrescar_ops_tab3", use_container_width=True):
+                                if st.button("🔄 Actualizar", key=f"btn_refrescar_ops_tab3_{db_actual}", use_container_width=True):
                                     cargar_datos_conciliacion_opt.clear()
                                     st.rerun()
 
