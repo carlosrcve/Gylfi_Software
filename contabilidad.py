@@ -23203,7 +23203,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                     options=opciones_op_ids,
                                     index=idx_op_actual,
                                     format_func=lambda oid: mapa_op_labels.get(oid, f"ID: {oid}"),
-                                    key="select_op_cruce_tab3",
+                                    key=f"select_op_cruce_tab3_{db_actual}",
                                 )
                                 st.session_state["op_id_seleccionada_tab3"] = int(selected_op_id)
                             with col_btn_ref:
