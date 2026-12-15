@@ -22945,10 +22945,9 @@ elif opcion_menu == "📝 Asientos Contables":
                     return b_lista, b_dict, df_ops_pend
 
                 lista_bancos_detalle, dict_bancos_detalle, df_pendientes = cargar_datos_conciliacion_opt(db_actual)
-                # ==========================================
+                # ===================================================================================#
                 # ⚡ PASO 1 Y 2: CONCILIACIÓN DE ÓRDENES (TOTAL O FRACCIONADA)
-                # ==========================================
-                df_pendientes, df_conciliados = cargar_datos_conciliacion_opt(db_actual)
+                # ===================================================================================#
                 if df_pendientes is not None and not df_pendientes.empty:
                     df_pendientes = df_pendientes.copy()
                     df_pendientes["monto_neto"] = pd.to_numeric(df_pendientes["monto_neto"], errors="coerce").fillna(0.0)
