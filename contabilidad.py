@@ -8590,11 +8590,24 @@ def cobranzas_facutras(conn):
 
                     # 3. Facturas Pendientes (Selectbox 1)
                     query_pendientes = """
-                        SELECT id, rif_cliente, n_factura, n_control, fecha_emision, base_imponible, monto_iva, monto_bruto, 
-                               COALESCE(monto_abonado, 0.00) as monto_abonado, estado_cobro
-                        FROM ordenes_cobranza
-                        WHERE (estado_cobro NOT IN ('Conciliado', 'PAGADO', 'Pagado', 'Procesado') OR estado_cobro IS NULL OR estado_cobro = 'PENDIENTE')
-                        ORDER BY fecha_emision DESC
+                        SELECT op.id,
+                               COALESCE(p.nombre, 'Sin Proveedor') AS proveedor,
+                               p.rif,
+                               p.banco AS banco_prov,
+                               p.nro_cuenta AS cuenta_prov,
+                               op.nro_factura,
+                               op.monto_bruto,
+                               op.retencion_islr,
+                               op.retencion_iva,
+                               op.monto_neto,
+                               op.fecha_emision,
+                               op.observaciones,
+                               op.estado
+                        FROM ordenes_pago op
+                        LEFT JOIN proveedores_carga p ON op.proveedor_id = p.id
+                        WHERE op.empresa_db = %s
+                          AND (op.estado IS NULL OR LOWER(TRIM(op.estado)) != 'anulada')
+                        ORDER BY op.id DESC, op.fecha_emision DESC
                     """
                     df_cob_pend = ejecutar_consulta(query_pendientes, conn_c)
 
