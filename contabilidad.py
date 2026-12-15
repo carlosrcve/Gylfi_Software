@@ -22906,6 +22906,7 @@ elif opcion_menu == "📝 Asientos Contables":
                 # ==========================================
                 # ⚡ PASO 1 Y 2: CONCILIACIÓN DE ÓRDENES (TOTAL O FRACCIONADA)
                 # ==========================================
+                df_pendientes, df_conciliados = cargar_datos_conciliacion_opt(db_actual)
                 if df_pendientes is not None and not df_pendientes.empty:
                     df_pendientes = df_pendientes.copy()
                     df_pendientes["monto_neto"] = pd.to_numeric(df_pendientes["monto_neto"], errors="coerce").fillna(0.0)
@@ -23290,6 +23291,7 @@ elif opcion_menu == "📝 Asientos Contables":
                 st.divider()
                 st.markdown("### 📜 Historial de Pagos Conciliados y Estado de Cuenta Interno")
                 st.markdown("Consulta, filtra por rango de fechas, edita referencias/abonos o revierte los pagos conciliados según tu control interno.")
+
 
                 col_fec1, col_fec2 = st.columns(2)
                 with col_fec1:
