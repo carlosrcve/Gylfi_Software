@@ -22830,8 +22830,9 @@ elif opcion_menu == "📝 Asientos Contables":
                         return 0.0
                     total = 0.0
                     for linea in str(obs_texto).splitlines():
-                        if "[Abono #" in linea or "Abono #" in linea:
-                            matches = re.findall(r"Monto:\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)", linea)
+                        l_strip = linea.strip()
+                        if l_strip.startswith("[Abono #") or "Abono #" in l_strip:
+                            matches = re.findall(r"Monto:\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)", l_strip)
                             for m in matches:
                                 try:
                                     total += float(m.replace(",", ""))
@@ -22845,7 +22846,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         return 0
                     return sum(
                         1 for linea in str(obs_texto).splitlines()
-                        if "[Abono #" in linea or "Abono #" in linea
+                        if linea.strip().startswith("[Abono #") or "Abono #" in linea
                     )
 
                 def _construir_nueva_observacion(obs_actual, num_ab, fec_p, ref_b, mto_a, comp_a, bco_nom):
@@ -22908,8 +22909,6 @@ elif opcion_menu == "📝 Asientos Contables":
                                         "nombre": str(r_cta["nombre"]).strip(),
                                     }
 
-                            # Traemos todas las órdenes no anuladas y filtramos por saldo real en Python
-                            # para que ninguna orden con saldo pendiente desaparezca por estado prematuro
                             query_pendientes = """
                                 SELECT op.id,
                                        COALESCE(NULLIF(TRIM(op.proveedor), ''), p.nombre, 'Sin Proveedor') AS proveedor,
@@ -22950,15 +22949,14 @@ elif opcion_menu == "📝 Asientos Contables":
                     df_pendientes["abonado_previo"] = df_pendientes["observaciones"].apply(_extraer_total_abonado_obs)
                     df_pendientes["saldo_pendiente"] = (df_pendientes["monto_neto"] - df_pendientes["abonado_previo"]).clip(lower=0.0).round(2)
 
-                    # Cualquier orden con saldo pendiente >= 0.01 permanece disponible para seguir abonando (1er, 2do, 3er abono...)
                     df_ops_activas = df_pendientes[df_pendientes["saldo_pendiente"] >= 0.01].copy()
 
                     if not df_ops_activas.empty:
                         st.divider()
                         st.markdown("#### ⚡ Paso 1: Datos Bancarios y Registro en Banco")
 
-                        opciones_op_ids = [int(row["id"]) for _, row in df_ops_activas.iterrows()]
-                        mapa_op_labels = {
+                        ids_ops_activas = [int(row["id"]) for _, row in df_ops_activas.iterrows()]
+                        mapa_labels_ops = {
                             int(row["id"]): (
                                 f"ID: {int(row['id'])} | Fecha: {row['fecha_emision']} | Prov: {row['proveedor']} | "
                                 f"Factura: {row['nro_factura']} | Total: {float(row['monto_neto']):,.2f} | "
@@ -22968,22 +22966,22 @@ elif opcion_menu == "📝 Asientos Contables":
                             for _, row in df_ops_activas.iterrows()
                         }
 
-                        k_sel_op = f"op_id_seleccionada_tab3_{db_actual}"
-                        if k_sel_op not in st.session_state or st.session_state[k_sel_op] not in opciones_op_ids:
-                            st.session_state[k_sel_op] = opciones_op_ids[0]
+                        k_op_sel = f"op_sel_tab3_{db_actual}"
+                        if k_op_sel not in st.session_state or st.session_state[k_op_sel] not in ids_ops_activas:
+                            st.session_state[k_op_sel] = ids_ops_activas[0]
 
-                        idx_op_actual = opciones_op_ids.index(st.session_state[k_sel_op])
+                        idx_op = ids_ops_activas.index(st.session_state[k_op_sel])
 
                         col_sel_op, col_btn_ref = st.columns([4.2, 1])
                         with col_sel_op:
                             selected_op_id = st.selectbox(
                                 "Selecciona la Orden de Pago a Conciliar",
-                                options=opciones_op_ids,
-                                index=idx_op_actual,
-                                format_func=lambda oid: mapa_op_labels.get(oid, f"ID: {oid}"),
+                                options=ids_ops_activas,
+                                index=idx_op,
+                                format_func=lambda oid: mapa_labels_ops.get(oid, f"ID: {oid}"),
                                 key=f"select_op_cruce_tab3_{db_actual}",
                             )
-                            st.session_state[k_sel_op] = int(selected_op_id)
+                            st.session_state[k_op_sel] = int(selected_op_id)
                         with col_btn_ref:
                             st.markdown("<br>", unsafe_allow_html=True)
                             if st.button("🔄 Actualizar", key=f"btn_refrescar_ops_tab3_{db_actual}", use_container_width=True):
@@ -22992,10 +22990,10 @@ elif opcion_menu == "📝 Asientos Contables":
 
                         fila_op_sel = df_ops_activas[df_ops_activas["id"] == int(selected_op_id)].iloc[0]
 
-                        saldo_disp = round(float(fila_op_sel["saldo_pendiente"] or 0.0), 2)
+                        saldo_disp = round(float(fila_op_sel["saldo_pendiente"]), 2)
                         num_abono_actual = _contar_abonos_obs(fila_op_sel["observaciones"]) + 1
 
-                        if float(fila_op_sel["abonado_previo"] or 0.0) > 0:
+                        if float(fila_op_sel["abonado_previo"]) > 0:
                             lineas_detalle_abonos = []
                             patron_ab = re.compile(
                                 r"^\[Abono #(\d+)\s*\|\s*Fecha:\s*([^|]+)\|\s*Ref:\s*([^|]+)\|\s*Monto:\s*([^|]+)\|\s*Banco:\s*([^|]+)\|\s*Comp:\s*([^\]]+)\]$"
@@ -23041,7 +23039,7 @@ elif opcion_menu == "📝 Asientos Contables":
                             )
                         with col_m3:
                             monto_abono = st.number_input(
-                                f"Monto a Pagar / Abonar (Abono #{num_abono_actual})",
+                                "Monto a Pagar / Abonar",
                                 min_value=0.01,
                                 max_value=max(0.01, saldo_disp),
                                 value=saldo_disp,
@@ -23050,7 +23048,36 @@ elif opcion_menu == "📝 Asientos Contables":
                                 key=f"input_monto_abono_{db_actual}_{int(fila_op_sel['id'])}_{num_abono_actual}",
                             )
 
-                        # ------ Selección de Cuenta Contable, Previsualización y Registro en Asientos ------ #
+                        def obtener_comprobante_factura(conn, db_actual, fila_op, fallback_comp):
+                            # 1. Si ya viene en la fila de la orden seleccionada, úsalo
+                            for col in ("n_comprobante", "nro_comprobante", "numero_comprobante", "comprobante", "asiento_id"):
+                                if col in fila_op and fila_op[col]:
+                                    val = str(fila_op[col]).strip()
+                                    if val:
+                                        return val
+
+                            # 2. Si no está en fila_op, búscalo en asientos_contables por nro_factura o descripción
+                            nro_fact = str(fila_op.get("nro_factura", "")).strip()
+                            if conn and nro_fact:
+                                try:
+                                    with conn.cursor() as cur:
+                                        cur.execute("""
+                                            SELECT n_comprobante
+                                            FROM asientos_contables
+                                            WHERE descripcion LIKE %s
+                                            ORDER BY id ASC
+                                            LIMIT 1
+                                        """, (f"%{nro_fact}%",))
+                                        row = cur.fetchone()
+                                        if row and row[0]:
+                                            return str(row[0]).strip()
+                                except Exception:
+                                    pass
+
+                            return fallback_comp
+
+
+                        # ------Selección de Cuenta Contable, Previsualización y Registro en Asientos------#
                         st.divider()
                         st.markdown("#### ⚡ Paso 2: Selección de Cuenta Contable, Previsualización y Registro en Asientos")
 
@@ -23201,108 +23228,365 @@ elif opcion_menu == "📝 Asientos Contables":
 
                                             conn_bm.close()
                                             cargar_datos_conciliacion_opt.clear()
-                                            st.session_state[k_sel_op] = int(fila_op_sel["id"])
+                                            st.session_state[f"op_sel_tab3_{db_actual}"] = int(fila_op_sel["id"])
                                             st.rerun()
                                     except Exception as err_bm:
                                         st.error(f"❌ Error al guardar en banco_movimientos: {err_bm}")
 
-                        with col_btn_p2:
-                            if st.button("💾 Guardar Asiento en Libro Diario y Conciliar", type="primary", key=f"btn_guardar_asiento_diario_{db_actual}", use_container_width=True):
-                                monto_a_pagar = round(float(monto_abono), 2)
-                                if not referencia_bancaria:
-                                    st.warning("⚠️ Asegúrate de haber ingresado la referencia bancaria.")
-                                elif not lista_bancos_detalle or "No hay cuentas" in cta_banco_salida:
-                                    st.error("⚠️ Debes seleccionar una cuenta bancaria válida.")
-                                elif monto_a_pagar <= 0 or monto_a_pagar > saldo_disp + 0.01:
-                                    st.warning("⚠️ El monto del abono debe ser mayor a 0 y no superar el saldo pendiente.")
-                                elif _existe_abono_similar(fila_op_sel["observaciones"], referencia_bancaria, monto_a_pagar):
-                                    st.warning("⚠️ Ya existe un abono registrado en esta orden con esa misma referencia bancaria y monto.")
+                        if not df_ops_activas.empty:
+                            st.divider()
+                            st.markdown("#### ⚡ Paso 1: Datos Bancarios y Registro en Banco")
+
+                            opciones_op_ids = [int(row["id"]) for _, row in df_ops_activas.iterrows()]
+                            mapa_op_labels = {
+                                int(row["id"]): (
+                                    f"ID: {int(row['id'])} | Fecha: {row['fecha_emision']} | Prov: {row['proveedor']} | "
+                                    f"Factura: {row['nro_factura']} | Total: {float(row['monto_neto']):,.2f} | "
+                                    f"Abonado: {float(row['abonado_previo']):,.2f} | Saldo: {float(row['saldo_pendiente']):,.2f} | "
+                                    f"Estado: {row['estado']}"
+                                )
+                                for _, row in df_ops_activas.iterrows()
+                            }
+
+                            k_op_sel = f"op_id_seleccionada_tab3_{db_actual}"
+                            if k_op_sel not in st.session_state or st.session_state[k_op_sel] not in opciones_op_ids:
+                                st.session_state[k_op_sel] = opciones_op_ids[0]
+
+                            idx_op_actual = opciones_op_ids.index(st.session_state[k_op_sel])
+
+                            col_sel_op, col_btn_ref = st.columns([4.2, 1])
+                            with col_sel_op:
+                                selected_op_id = st.selectbox(
+                                    "Selecciona la Orden de Pago a Conciliar",
+                                    options=opciones_op_ids,
+                                    index=idx_op_actual,
+                                    format_func=lambda oid: mapa_op_labels.get(oid, f"ID: {oid}"),
+                                    key=f"select_op_cruce_tab3_{db_actual}",
+                                )
+                                st.session_state[k_op_sel] = int(selected_op_id)
+                            with col_btn_ref:
+                                st.markdown("<br>", unsafe_allow_html=True)
+                                if st.button("🔄 Actualizar", key=f"btn_refrescar_ops_tab3_{db_actual}", use_container_width=True):
+                                    cargar_datos_conciliacion_opt.clear()
+                                    st.rerun()
+
+                            fila_op_sel = df_ops_activas[df_ops_activas["id"] == int(selected_op_id)].iloc[0]
+
+                            saldo_disp = round(float(fila_op_sel["saldo_pendiente"] or 0.0), 2)
+                            num_abono_actual = _contar_abonos_obs(fila_op_sel["observaciones"]) + 1
+
+                            if float(fila_op_sel["abonado_previo"] or 0.0) > 0:
+                                lineas_detalle_abonos = []
+                                patron_ab = re.compile(
+                                    r"^\[Abono #(\d+)\s*\|\s*Fecha:\s*([^|]+)\|\s*Ref:\s*([^|]+)\|\s*Monto:\s*([^|]+)\|\s*Banco:\s*([^|]+)\|\s*Comp:\s*([^\]]+)\]$"
+                                )
+                                for linea in str(fila_op_sel["observaciones"] or "").splitlines():
+                                    l_strip = linea.strip()
+                                    m_ab = patron_ab.match(l_strip)
+                                    if m_ab:
+                                        try:
+                                            mto_num = float(m_ab.group(4).strip().replace(",", ""))
+                                            mto_fmt = f"{mto_num:,.2f}"
+                                        except ValueError:
+                                            mto_fmt = m_ab.group(4).strip()
+                                        lineas_detalle_abonos.append(
+                                            f"- **Abono #{m_ab.group(1).strip()}** | Fecha: `{m_ab.group(2).strip()}` | "
+                                            f"Ref: `{m_ab.group(3).strip()}` | Monto: **{mto_fmt}** | "
+                                            f"Banco: {m_ab.group(5).strip()} | Comp: `{m_ab.group(6).strip()}`"
+                                        )
+                                    elif "Abono #" in l_strip:
+                                        lineas_detalle_abonos.append(f"- {l_strip}")
+
+                                detalle_md = "\n".join(lineas_detalle_abonos)
+                                st.info(
+                                    f"💡 Esta orden ya tiene **{num_abono_actual - 1}** abono(s) registrado(s):\n\n"
+                                    f"{detalle_md}\n\n"
+                                    f"➡️ **Saldo disponible para el abono #{num_abono_actual}:** **{saldo_disp:,.2f}**"
+                                )
+
+                            if fila_op_sel["observaciones"]:
+                                with st.expander("📋 Ver historial de abonos / observaciones registradas en la orden"):
+                                    st.text(str(fila_op_sel["observaciones"]))
+
+                            col_m1, col_m2, col_m3 = st.columns(3)
+                            with col_m1:
+                                referencia_bancaria = st.text_input(
+                                    "Número de Referencia Bancaria (según Estado de Cuenta)",
+                                    key=f"input_ref_banco_b_{db_actual}",
+                                ).strip()
+                            with col_m2:
+                                fecha_pago_real = st.date_input(
+                                    "Fecha real del movimiento en el Banco",
+                                    key=f"input_fec_banco_b_{db_actual}",
+                                )
+                            with col_m3:
+                                if saldo_disp <= 0.0:
+                                    st.warning("Orden sin saldo pendiente por abonar.")
+                                    monto_abono = 0.0
                                 else:
-                                    try:
-                                        conn_update = conectar_db(db_actual)
-                                        if conn_update:
-                                            with conn_update.cursor() as cursor_m:
-                                                nuevo_saldo = max(0.0, round(saldo_disp - monto_a_pagar, 2))
-                                                nuevo_estado = "Conciliado" if nuevo_saldo < 0.01 else "Pago Parcial"
+                                    monto_abono = st.number_input(
+                                        f"Monto a Pagar / Abonar (Abono #{num_abono_actual})",
+                                        min_value=0.01,
+                                        max_value=saldo_disp,
+                                        value=saldo_disp,
+                                        step=0.01,
+                                        format="%.2f",
+                                        key=f"input_monto_abono_{db_actual}_{int(fila_op_sel['id'])}_{num_abono_actual}",
+                                    )
 
-                                                n_fact_val = str(fila_op_sel["nro_factura"])
-                                                prov_nombre_val = str(fila_op_sel["proveedor"])
-                                                num_abono_seguro, n_comp_fallback = _obtener_siguiente_comp(
-                                                    fila_op_sel["observaciones"],
-                                                    n_fact_val,
-                                                    num_abono_actual,
-                                                )
-                                                n_comp_asiento = obtener_comprobante_factura(conn_update, db_actual, fila_op_sel, n_comp_fallback)
-                                                desc_asiento = f"Abono #{num_abono_seguro} a {prov_nombre_val} - Factura {n_fact_val}"
+                            # ------ Selección de Cuenta Contable, Previsualización y Registro en Asientos ------ #
+                            st.divider()
+                            st.markdown("#### ⚡ Paso 2: Selección de Cuenta Contable, Previsualización y Registro en Asientos")
 
-                                                nueva_obs = _construir_nueva_observacion(
-                                                    fila_op_sel["observaciones"],
-                                                    num_abono_seguro,
-                                                    str(fecha_pago_real),
-                                                    referencia_bancaria,
-                                                    monto_a_pagar,
-                                                    n_comp_asiento,
-                                                    info_banco_prev["nombre"],
-                                                )
+                            cta_banco_salida = st.selectbox(
+                                "🏦 Selecciona la Cuenta Bancaria / Salida de Dinero (Haber)",
+                                options=lista_bancos_detalle if lista_bancos_detalle else ["No hay cuentas de detalle disponibles"],
+                                key=f"select_banco_salida_pago_{db_actual}",
+                            )
 
-                                                query_asiento_pago = """
-                                                    INSERT INTO asientos_contables (
-                                                        n_comprobante, descripcion, fecha, plan_cuentas,
-                                                        cuenta_contable, referencia, debe, haber, bloqueado
-                                                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0)
-                                                """
-                                                cursor_m.execute(
-                                                    query_asiento_pago,
-                                                    (
-                                                        n_comp_asiento,
-                                                        desc_asiento,
+                            info_banco_prev = dict_bancos_detalle.get(cta_banco_salida, {"codigo": "1.1.1.01.001", "nombre": "Banco Principal"})
+                            monto_prev = float(monto_abono)
+                            nuevo_saldo_prev = max(0.0, round(saldo_disp - monto_prev, 2))
+                            estado_resultante_prev = "Conciliado" if nuevo_saldo_prev <= 0.005 else "Pago Parcial"
+
+                            n_fact_prev = str(fila_op_sel["nro_factura"])
+                            prov_prev = str(fila_op_sel["proveedor"])
+                            n_comp_fallback_prev = f"PAGO-{n_fact_prev}-AB{num_abono_actual}"
+
+                            conn_prev = None
+                            try:
+                                conn_prev = conectar_db(db_actual)
+                                n_comp_prev = obtener_comprobante_factura(conn_prev, db_actual, fila_op_sel, n_comp_fallback_prev)
+                            finally:
+                                if conn_prev:
+                                    conn_prev.close()
+
+                            desc_prev = f"Abono #{num_abono_actual} a {prov_prev} - Factura {n_fact_prev} (Saldo tras pago: {nuevo_saldo_prev:,.2f})"
+                            ref_prev = referencia_bancaria if referencia_bancaria else "(Pendiente de Ref)"
+                            fecha_prev = str(fecha_pago_real)
+
+                            st.caption(
+                                f"**Estado resultante de la orden tras este abono:** `{estado_resultante_prev}` | "
+                                f"**Saldo restante:** `{nuevo_saldo_prev:,.2f}`"
+                            )
+
+                            html_asiento = f"""
+                            <style>
+                                .tabla-asiento {{ width: 100%; border-collapse: collapse; font-family: sans-serif; font-size: 13px; margin: 10px 0; background-color: #ffffff; box-shadow: 0 2px 5px rgba(0,0,0,0.1); border-radius: 6px; overflow: hidden; }}
+                                .tabla-asiento th {{ background-color: #f8f9fa; color: #333; padding: 10px; text-align: left; border-bottom: 2px solid #dee2e6; font-weight: bold; }}
+                                .tabla-asiento td {{ padding: 9px 10px; border-bottom: 1px solid #e9ecef; color: #212529; }}
+                                .monto-col {{ text-align: right; font-family: monospace; font-weight: bold; }}
+                                .badge-bloqueado {{ background-color: #e2e3e5; color: #383d41; padding: 2px 6px; border-radius: 4px; font-size: 11px; }}
+                            </style>
+                            <table class="tabla-asiento">
+                                <thead>
+                                    <tr>
+                                        <th>N° Comprobante</th><th>Descripción</th><th>Fecha</th><th>Plan Cuentas</th><th>Cuenta Contable</th><th>Referencia</th><th style="text-align: right;">Debe</th><th style="text-align: right;">Haber</th><th style="text-align: center;">Bloq</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td><b>{n_comp_prev}</b></td><td>{desc_prev}</td><td>{fecha_prev}</td><td><code>2.1.1.01.001</code></td><td>Proveedores Nacionales</td><td>{ref_prev}</td><td class="monto-col" style="color: #2b8a3e;">{monto_prev:,.2f}</td><td class="monto-col">0.00</td><td style="text-align: center;"><span class="badge-bloqueado">0</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td><b>{n_comp_prev}</b></td><td>{desc_prev}</td><td>{fecha_prev}</td><td><code>{info_banco_prev['codigo']}</code></td><td>{info_banco_prev['nombre']}</td><td>{ref_prev}</td><td class="monto-col">0.00</td><td class="monto-col" style="color: #c92a2a;">{monto_prev:,.2f}</td><td style="text-align: center;"><span class="badge-bloqueado">0</span></td>
+                                    </tr>
+                                </tbody>
+                                <tfoot>
+                                    <tr style="background-color: #f8f9fa; font-weight: bold;">
+                                        <td colspan="6" style="text-align: right;">TOTALES:</td><td class="monto-col" style="color: #2b8a3e;">{monto_prev:,.2f}</td><td class="monto-col" style="color: #c92a2a;">{monto_prev:,.2f}</td><td></td>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                            """
+                            st.markdown(html_asiento, unsafe_allow_html=True)
+
+                            col_btn_p1, col_btn_p2 = st.columns(2)
+
+                            with col_btn_p1:
+                                if st.button("📥 Registrar Movimiento en Banco", type="secondary", key=f"btn_guardar_banco_mov_{db_actual}", use_container_width=True):
+                                    monto_a_pagar = round(float(monto_abono), 2)
+                                    if not referencia_bancaria:
+                                        st.warning("⚠️ Debes introducir obligatoriamente la referencia bancaria del estado de cuenta.")
+                                    elif monto_a_pagar <= 0 or monto_a_pagar > saldo_disp + 0.01:
+                                        st.warning("⚠️ El monto del abono debe ser mayor a 0 y no superar el saldo pendiente.")
+                                    elif _existe_abono_similar(fila_op_sel["observaciones"], referencia_bancaria, monto_a_pagar):
+                                        st.warning("⚠️ Ya existe un abono registrado en esta orden con esa misma referencia bancaria y monto.")
+                                    else:
+                                        try:
+                                            conn_bm = conectar_db(db_actual)
+                                            if conn_bm:
+                                                with conn_bm.cursor() as cur_bm:
+                                                    fecha_actual_hoy = datetime.date.today().strftime("%Y-%m-%d")
+                                                    nuevo_saldo = max(0.0, round(saldo_disp - monto_a_pagar, 2))
+                                                    nuevo_estado = "Conciliado" if nuevo_saldo <= 0.005 else "Pago Parcial"
+
+                                                    n_fact_val = str(fila_op_sel["nro_factura"])
+                                                    prov_nombre_val = str(fila_op_sel["proveedor"])
+                                                    num_abono_seguro, n_comp_fallback = _obtener_siguiente_comp(
+                                                        fila_op_sel["observaciones"],
+                                                        n_fact_val,
+                                                        num_abono_actual,
+                                                    )
+                                                    n_comp_asiento = obtener_comprobante_factura(conn_bm, db_actual, fila_op_sel, n_comp_fallback)
+                                                    bco_reg = info_banco_prev["nombre"] if info_banco_prev else (
+                                                        str(fila_op_sel["banco_prov"]) if fila_op_sel["banco_prov"] else "Banco Emisor"
+                                                    )
+
+                                                    nueva_obs = _construir_nueva_observacion(
+                                                        fila_op_sel["observaciones"],
+                                                        num_abono_seguro,
                                                         str(fecha_pago_real),
-                                                        "2.1.1.01.001",
-                                                        "Proveedores Nacionales",
                                                         referencia_bancaria,
                                                         monto_a_pagar,
-                                                        0.00,
-                                                    ),
-                                                )
-                                                cursor_m.execute(
-                                                    query_asiento_pago,
-                                                    (
                                                         n_comp_asiento,
-                                                        desc_asiento,
+                                                        bco_reg,
+                                                    )
+
+                                                    cur_bm.execute(
+                                                        """
+                                                        INSERT INTO banco_movimientos (
+                                                            banco_nombre, cuenta_numero, fecha_movimiento, referencia,
+                                                            descripcion, monto, estado_conciliacion, asiento_id, fecha_importacion
+                                                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                                        """,
+                                                        (
+                                                            str(fila_op_sel["banco_prov"]) if fila_op_sel["banco_prov"] else bco_reg,
+                                                            str(fila_op_sel["cuenta_prov"]) if fila_op_sel["cuenta_prov"] else "N/A",
+                                                            str(fecha_pago_real),
+                                                            referencia_bancaria,
+                                                            f"Abono #{num_abono_seguro} Factura #{n_fact_val} - {prov_nombre_val}",
+                                                            -monto_a_pagar,
+                                                            "Pendiente Asiento",
+                                                            n_comp_asiento,
+                                                            fecha_actual_hoy,
+                                                        ),
+                                                    )
+
+                                                    cur_bm.execute(
+                                                        """
+                                                        UPDATE ordenes_pago
+                                                        SET estado = %s,
+                                                            referencia_banco = %s,
+                                                            fecha_pago = %s,
+                                                            observaciones = %s
+                                                        WHERE id = %s AND empresa_db = %s
+                                                        """,
+                                                        (
+                                                            nuevo_estado,
+                                                            referencia_bancaria,
+                                                            str(fecha_pago_real),
+                                                            nueva_obs,
+                                                            int(fila_op_sel["id"]),
+                                                            str(db_actual),
+                                                        ),
+                                                    )
+                                                    conn_bm.commit()
+
+                                                conn_bm.close()
+                                                cargar_datos_conciliacion_opt.clear()
+                                                st.session_state[f"op_id_seleccionada_tab3_{db_actual}"] = int(fila_op_sel["id"])
+                                                st.rerun()
+                                        except Exception as err_bm:
+                                            st.error(f"❌ Error al guardar en banco_movimientos: {err_bm}")
+                                            
+                            with col_btn_p2:
+                                if st.button("💾 Guardar Asiento en Libro Diario y Conciliar", type="primary", key=f"btn_guardar_asiento_diario_{db_actual}", use_container_width=True):
+                                    monto_a_pagar = round(float(monto_abono), 2)
+                                    if not referencia_bancaria:
+                                        st.warning("⚠️ Asegúrate de haber ingresado la referencia bancaria.")
+                                    elif not lista_bancos_detalle or "No hay cuentas" in cta_banco_salida:
+                                        st.error("⚠️ Debes seleccionar una cuenta bancaria válida.")
+                                    elif monto_a_pagar <= 0 or monto_a_pagar > saldo_disp + 0.01:
+                                        st.warning("⚠️ El monto del abono debe ser mayor a 0 y no superar el saldo pendiente.")
+                                    elif _existe_abono_similar(fila_op_sel["observaciones"], referencia_bancaria, monto_a_pagar):
+                                        st.warning("⚠️ Ya existe un abono registrado en esta orden con esa misma referencia bancaria y monto.")
+                                    else:
+                                        try:
+                                            conn_update = conectar_db(db_actual)
+                                            if conn_update:
+                                                with conn_update.cursor() as cursor_m:
+                                                    nuevo_saldo = max(0.0, round(saldo_disp - monto_a_pagar, 2))
+                                                    nuevo_estado = "Conciliado" if nuevo_saldo <= 0.005 else "Pago Parcial"
+
+                                                    n_fact_val = str(fila_op_sel["nro_factura"])
+                                                    prov_nombre_val = str(fila_op_sel["proveedor"])
+                                                    num_abono_seguro, n_comp_fallback = _obtener_siguiente_comp(
+                                                        fila_op_sel["observaciones"],
+                                                        n_fact_val,
+                                                        num_abono_actual,
+                                                    )
+                                                    n_comp_asiento = obtener_comprobante_factura(conn_update, db_actual, fila_op_sel, n_comp_fallback)
+                                                    desc_asiento = f"Abono #{num_abono_seguro} a {prov_nombre_val} - Factura {n_fact_val}"
+
+                                                    nueva_obs = _construir_nueva_observacion(
+                                                        fila_op_sel["observaciones"],
+                                                        num_abono_seguro,
                                                         str(fecha_pago_real),
-                                                        info_banco_prev["codigo"],
+                                                        referencia_bancaria,
+                                                        monto_a_pagar,
+                                                        n_comp_asiento,
                                                         info_banco_prev["nombre"],
-                                                        referencia_bancaria,
-                                                        0.00,
-                                                        monto_a_pagar,
-                                                    ),
-                                                )
-                                                cursor_m.execute(
-                                                    """
-                                                    UPDATE ordenes_pago
-                                                    SET referencia_banco = %s,
-                                                        fecha_pago = %s,
-                                                        estado = %s,
-                                                        observaciones = %s
-                                                    WHERE id = %s AND empresa_db = %s
-                                                    """,
-                                                    (
-                                                        referencia_bancaria,
-                                                        str(fecha_pago_real),
-                                                        nuevo_estado,
-                                                        nueva_obs,
-                                                        int(fila_op_sel["id"]),
-                                                        str(db_actual),
-                                                    ),
-                                                )
-                                                conn_update.commit()
+                                                    )
 
-                                            conn_update.close()
-                                            cargar_datos_conciliacion_opt.clear()
-                                            st.session_state[k_sel_op] = int(fila_op_sel["id"])
-                                            st.rerun()
-                                    except Exception as ex_m:
-                                        st.error(f"❌ Error al registrar el asiento contable: {ex_m}")
+                                                    query_asiento_pago = """
+                                                        INSERT INTO asientos_contables (
+                                                            n_comprobante, descripcion, fecha, plan_cuentas,
+                                                            cuenta_contable, referencia, debe, haber, bloqueado
+                                                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0)
+                                                    """
+                                                    cursor_m.execute(
+                                                        query_asiento_pago,
+                                                        (
+                                                            n_comp_asiento,
+                                                            desc_asiento,
+                                                            str(fecha_pago_real),
+                                                            "2.1.1.01.001",
+                                                            "Proveedores Nacionales",
+                                                            referencia_bancaria,
+                                                            monto_a_pagar,
+                                                            0.00,
+                                                        ),
+                                                    )
+                                                    cursor_m.execute(
+                                                        query_asiento_pago,
+                                                        (
+                                                            n_comp_asiento,
+                                                            desc_asiento,
+                                                            str(fecha_pago_real),
+                                                            info_banco_prev["codigo"],
+                                                            info_banco_prev["nombre"],
+                                                            referencia_bancaria,
+                                                            0.00,
+                                                            monto_a_pagar,
+                                                        ),
+                                                    )
+                                                    cursor_m.execute(
+                                                        """
+                                                        UPDATE ordenes_pago
+                                                        SET referencia_banco = %s,
+                                                            fecha_pago = %s,
+                                                            estado = %s,
+                                                            observaciones = %s
+                                                        WHERE id = %s AND empresa_db = %s
+                                                        """,
+                                                        (
+                                                            referencia_bancaria,
+                                                            str(fecha_pago_real),
+                                                            nuevo_estado,
+                                                            nueva_obs,
+                                                            int(fila_op_sel["id"]),
+                                                            str(db_actual),
+                                                        ),
+                                                    )
+                                                    conn_update.commit()
+
+                                                conn_update.close()
+                                                cargar_datos_conciliacion_opt.clear()
+                                                st.session_state[f"op_id_seleccionada_tab3_{db_actual}"] = int(fila_op_sel["id"])
+                                                st.rerun()
+                                        except Exception as ex_m:
+                                            st.error(f"❌ Error al registrar el asiento contable: {ex_m}")
                     else:
                         st.info("🎉 ¡Excelente! No hay órdenes de pago con saldo pendiente por conciliar.")
                 else:
@@ -23346,6 +23630,8 @@ elif opcion_menu == "📝 Asientos Contables":
                 if df_conciliados is not None and not df_conciliados.empty:
                     df_conciliados = df_conciliados.copy()
                     df_conciliados["monto_neto"] = pd.to_numeric(df_conciliados["monto_neto"], errors="coerce").fillna(0.0)
+                    if "observaciones" not in df_conciliados.columns:
+                        df_conciliados["observaciones"] = ""
                     df_conciliados["monto_abonado"] = df_conciliados["observaciones"].apply(_extraer_total_abonado_obs)
                     df_conciliados["saldo_pendiente"] = (df_conciliados["monto_neto"] - df_conciliados["monto_abonado"]).clip(lower=0.0).round(2)
 
@@ -23380,32 +23666,33 @@ elif opcion_menu == "📝 Asientos Contables":
 
                     if selected_hist_label:
                         row_sel = dict_historial[selected_hist_label]
+                        id_hist_sel = int(row_sel["id"])
 
                         col_ed1, col_ed2 = st.columns(2)
                         with col_ed1:
                             nuevo_ref_banco = st.text_input(
                                 "Última Referencia Bancaria",
                                 value=str(row_sel["referencia_banco"] or ""),
-                                key=f"edit_ref_{db_actual}_{int(row_sel['id'])}",
+                                key=f"edit_ref_{db_actual}_{id_hist_sel}",
                             )
                         with col_ed2:
                             fecha_actual_pago = pd.to_datetime(row_sel["fecha_pago"]).date() if pd.notnull(row_sel["fecha_pago"]) else None
                             nueva_fecha_pago = st.date_input(
                                 "Última Fecha de Pago",
                                 value=fecha_actual_pago,
-                                key=f"edit_fecha_{db_actual}_{int(row_sel['id'])}",
+                                key=f"edit_fecha_{db_actual}_{id_hist_sel}",
                             )
 
                         nuevas_obs = st.text_area(
                             "Bitácora de Abonos / Observaciones",
                             value=str(row_sel["observaciones"] or ""),
                             height=110,
-                            key=f"edit_obs_{db_actual}_{int(row_sel['id'])}",
+                            key=f"edit_obs_{db_actual}_{id_hist_sel}",
                         )
 
                         col_btn_ed1, col_btn_ed2 = st.columns(2)
                         with col_btn_ed1:
-                            if st.button("💾 Guardar Cambios del Pago", type="primary", key=f"btn_save_edit_{db_actual}_{int(row_sel['id'])}", use_container_width=True):
+                            if st.button("💾 Guardar Cambios del Pago", type="primary", key=f"btn_save_edit_{db_actual}_{id_hist_sel}", use_container_width=True):
                                 try:
                                     conn_edit = conectar_db(db_actual)
                                     if conn_edit:
@@ -23413,7 +23700,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                         neto_calc = float(row_sel["monto_neto"])
                                         if abonado_calc <= 0.009:
                                             estado_calc = "Pendiente"
-                                        elif round(neto_calc - abonado_calc, 2) < 0.01:
+                                        elif round(neto_calc - abonado_calc, 2) <= 0.005:
                                             estado_calc = "Conciliado"
                                         else:
                                             estado_calc = "Pago Parcial"
@@ -23433,20 +23720,20 @@ elif opcion_menu == "📝 Asientos Contables":
                                                     nueva_fecha_pago,
                                                     nuevas_obs.strip(),
                                                     estado_calc,
-                                                    int(row_sel["id"]),
+                                                    id_hist_sel,
                                                     str(db_actual),
                                                 ),
                                             )
                                             conn_edit.commit()
                                         conn_edit.close()
                                         cargar_datos_conciliacion_opt.clear()
-                                        st.success(f"✅ ¡Pago ID #{int(row_sel['id'])} actualizado correctamente! Estado: {estado_calc}.")
+                                        st.success(f"✅ ¡Pago ID #{id_hist_sel} actualizado correctamente! Estado: {estado_calc}.")
                                         st.rerun()
                                 except Exception as err_ed:
                                     st.error(f"❌ Error al modificar el registro: {err_ed}")
 
                         with col_btn_ed2:
-                            if st.button("🔄 Revertir a Estado 'Pendiente'", type="secondary", key=f"btn_revert_{db_actual}_{int(row_sel['id'])}", use_container_width=True):
+                            if st.button("🔄 Revertir a Estado 'Pendiente'", type="secondary", key=f"btn_revert_{db_actual}_{id_hist_sel}", use_container_width=True):
                                 try:
                                     conn_rev = conectar_db(db_actual)
                                     if conn_rev:
@@ -23460,12 +23747,12 @@ elif opcion_menu == "📝 Asientos Contables":
                                                     observaciones = NULL
                                                 WHERE id = %s AND empresa_db = %s
                                                 """,
-                                                (int(row_sel["id"]), str(db_actual)),
+                                                (id_hist_sel, str(db_actual)),
                                             )
                                             conn_rev.commit()
                                         conn_rev.close()
                                         cargar_datos_conciliacion_opt.clear()
-                                        st.warning(f"⚠️ El pago ID #{int(row_sel['id'])} ha sido devuelto a estado **Pendiente**.")
+                                        st.warning(f"⚠️ El pago ID #{id_hist_sel} ha sido devuelto a estado **Pendiente**.")
                                         st.rerun()
                                 except Exception as err_rev:
                                     st.error(f"❌ Error al revertir el registro: {err_rev}")
@@ -23490,9 +23777,6 @@ elif opcion_menu == "📝 Asientos Contables":
                 else:
                     st.info("ℹ️ No hay pagos conciliados registrados para el rango de fechas seleccionado.")
 
-            except Exception as e:
-                st.error(f"Error en el módulo de conciliación: {e}")
-        
         with tab4:
             st.markdown("### ✏️ Modificar y Actualizar Registros")
             st.markdown("Selecciona la tabla que deseas administrar, filtra por fechas y corrige o elimina el registro necesario.")
