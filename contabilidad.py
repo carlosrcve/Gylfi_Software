@@ -22903,6 +22903,48 @@ elif opcion_menu == "📝 Asientos Contables":
                     return fallback_comp
 
 
+                                @st.cache_data(ttl=300, show_spinner=False)
+                def cargar_datos_conciliacion_opt(empresa):
+                    b_lista, b_dict, df_ops_pend = [], {}, None
+                    try:
+                        conn = conectar_db(empresa)
+                        if conn:
+                            # 1. Plan de cuentas bancarias/detalle
+                            df_ctas = ejecutar_consulta(
+                                "SELECT codigo, nombre FROM plan_cuentas WHERE tipo = 'Detalle' AND (codigo LIKE '1.1.1%%' OR LOWER(nombre) LIKE '%%banco%%' OR LOWER(nombre) LIKE '%%caja%%') ORDER BY codigo", 
+                                conn
+                            )
+                            if df_ctas is None or df_ctas.empty:
+                                df_ctas = ejecutar_consulta("SELECT codigo, nombre FROM plan_cuentas WHERE tipo = 'Detalle' ORDER BY codigo", conn)
+                            
+                            if df_ctas is not None and not df_ctas.empty:
+                                for _, r_cta in df_ctas.iterrows():
+                                    lbl_cta = f"{str(r_cta['codigo']).strip()} - {str(r_cta['nombre']).strip()}"
+                                    b_lista.append(lbl_cta)
+                                    b_dict[lbl_cta] = {
+                                        'codigo': str(r_cta['codigo']).strip(),
+                                        'nombre': str(r_cta['nombre']).strip()
+                                    }
+
+                            # 2. Órdenes de pago pendientes o con pago parcial por conciliar
+                            query_pendientes = """
+                                SELECT op.id, COALESCE(p.nombre, 'Sin Proveedor') AS proveedor, p.rif,
+                                       p.banco AS banco_prov, p.nro_cuenta AS cuenta_prov,
+                                       op.nro_factura, op.monto_bruto, op.retencion_islr, op.retencion_iva,
+                                       op.monto_neto, op.fecha_emision, op.observaciones, op.estado
+                                FROM ordenes_pago op
+                                LEFT JOIN proveedores_carga p ON op.proveedor_id = p.id
+                                WHERE op.empresa_db = %s 
+                                  AND (op.estado NOT IN ('Conciliado', 'Pagado') OR op.estado IS NULL)
+                                ORDER BY op.id DESC, op.fecha_emision DESC
+                            """
+                            df_ops_pend = ejecutar_consulta(query_pendientes, conn, params=(str(empresa),))
+                            conn.close()
+                    except Exception:
+                        pass
+                    return b_lista, b_dict, df_ops_pend
+
+                lista_bancos_detalle, dict_bancos_detalle, df_pendientes = cargar_datos_conciliacion_opt(db_actual)
                 # ==========================================
                 # ⚡ PASO 1 Y 2: CONCILIACIÓN DE ÓRDENES (TOTAL O FRACCIONADA)
                 # ==========================================
