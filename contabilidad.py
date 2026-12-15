@@ -8593,8 +8593,6 @@ def cobranzas_facutras(conn):
                         SELECT op.id,
                                COALESCE(p.nombre, 'Sin Proveedor') AS proveedor,
                                p.rif,
-                               COALESCE(NULLIF(TRIM(p.codigo_cuenta), ''), '2.1.1.01.001') AS codigo_cuenta_prov,
-                               COALESCE(NULLIF(TRIM(p.descripcion_cuenta), ''), 'Proveedores Nacionales') AS desc_cuenta_prov,
                                p.banco AS banco_prov,
                                p.nro_cuenta AS cuenta_prov,
                                op.nro_factura,
