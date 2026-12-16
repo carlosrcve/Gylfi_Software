@@ -23961,16 +23961,23 @@ elif opcion_menu == "📝 Asientos Contables":
                                     conn_uop = conectar_db(db_actual)
                                     if conn_uop:
                                         with conn_uop.cursor() as cur_uop:
-                                            # Obtener el ID del proveedor seleccionado en `{db_actual}.proveedores`
                                             proveedor_id_a_guardar = fila_ope.get("proveedor_id")
+
                                             if proveedor_a_guardar:
                                                 cur_uop.execute(
-                                                    f"SELECT id FROM `{db_actual}`.proveedores WHERE TRIM(razon_social) = %s LIMIT 1",
+                                                    f"SELECT * FROM `{db_actual}`.proveedores WHERE TRIM(razon_social) = %s LIMIT 1",
                                                     (proveedor_a_guardar,),
                                                 )
                                                 res_prov = cur_uop.fetchone()
                                                 if res_prov:
-                                                    proveedor_id_a_guardar = res_prov[0] if not isinstance(res_prov, dict) else res_prov.get("id")
+                                                    if isinstance(res_prov, dict):
+                                                        for col_candidata in ("id", "id_proveedor", "proveedor_id", "codigo", "rif"):
+                                                            if col_candidata in res_prov and res_prov[col_candidata] is not None:
+                                                                proveedor_id_a_guardar = res_prov[col_candidata]
+                                                                break
+                                                    else:
+                                                        # Si el cursor devuelve tupla, toma la primera columna
+                                                        proveedor_id_a_guardar = res_prov[0]
 
                                             cur_uop.execute(
                                                 """
