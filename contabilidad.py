@@ -22994,14 +22994,36 @@ elif opcion_menu == "📝 Asientos Contables":
                 # ===================================================================================#
                 if df_pendientes is not None and not df_pendientes.empty:
                     df_pendientes = df_pendientes.copy()
-                    df_pendientes["monto_neto"] = pd.to_numeric(df_pendientes["monto_neto"], errors="coerce").fillna(0.0)
+
+                    def _a_float_seguro(val):
+                        if pd.isna(val):
+                            return 0.0
+                        if isinstance(val, (int, float)):
+                            return float(val)
+                        txt = str(val).strip()
+                        if not txt:
+                            return 0.0
+                        if "_parsear_monto_limpio" in globals():
+                            return _parsear_monto_limpio(txt)
+                        num = pd.to_numeric(txt.replace(",", ""), errors="coerce")
+                        return 0.0 if pd.isna(num) else float(num)
+
+                    df_pendientes["monto_neto"] = df_pendientes["monto_neto"].apply(_a_float_seguro)
+
                     if "observaciones" not in df_pendientes.columns:
                         df_pendientes["observaciones"] = ""
 
-                    df_pendientes["abonado_previo"] = df_pendientes["observaciones"].apply(_extraer_total_abonado_obs)
-                    df_pendientes["saldo_pendiente"] = (df_pendientes["monto_neto"] - df_pendientes["abonado_previo"]).clip(lower=0.0).round(2)
+                    df_pendientes["abonado_previo"] = df_pendientes["observaciones"].apply(_extraer_total_abonado_obs).fillna(0.0)
+                    df_pendientes["saldo_pendiente"] = (
+                        df_pendientes["monto_neto"] - df_pendientes["abonado_previo"]
+                    ).clip(lower=0.0).round(2)
 
                     df_ops_activas = df_pendientes[df_pendientes["saldo_pendiente"] >= 0.01].copy()
+
+                    # 🔍 DIAGNÓSTICO TEMPORAL: verifica aquí los cálculos antes de filtrar el selectbox
+                    st.write(
+                        df_pendientes[["id", "nro_factura", "monto_neto", "abonado_previo", "saldo_pendiente", "estado"]]
+                    )
 
                     if not df_ops_activas.empty:
                         st.divider()
