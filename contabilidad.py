@@ -23953,46 +23953,62 @@ elif opcion_menu == "📝 Asientos Contables":
                                 btn_del_op = st.form_submit_button("🗑️ Eliminar Orden", type="secondary")
 
                             if btn_act_op:
+                                conn_uop = None
                                 try:
                                     estado_a_guardar = str(nuevo_estado_op or "pendiente").strip().lower()
                                     proveedor_a_guardar = str(nuevo_proveedor_op or "").strip()
 
                                     conn_uop = conectar_db(db_actual)
-                                    with conn_uop.cursor() as cur_uop:
-                                        cur_uop.execute(
-                                            """
-                                            UPDATE ordenes_pago
-                                            SET proveedor = %s, fecha_emision = %s, nro_factura = %s, monto_bruto = %s,
-                                                retencion_islr = %s, retencion_iva = %s, monto_neto = %s,
-                                                observaciones = %s, estado = %s
-                                            WHERE id = %s AND empresa_db = %s
-                                            """,
-                                            (
-                                                proveedor_a_guardar,
-                                                str(nueva_fecha_emision),
-                                                nuevo_nro_fact,
-                                                nuevo_monto_bruto,
-                                                nueva_ret_islr,
-                                                nueva_ret_iva,
-                                                nuevo_neto_calc,
-                                                nuevas_obs,
-                                                estado_a_guardar,
-                                                id_ope_sel,
-                                                str(db_actual),
-                                            ),
-                                        )
-                                        conn_uop.commit()
-                                    conn_uop.close()
-                                    cargar_datos_edicion.clear()
-                                    if "cargar_datos_conciliacion_opt" in globals() and hasattr(cargar_datos_conciliacion_opt, "clear"):
-                                        cargar_datos_conciliacion_opt.clear()
-                                    if "cargar_datos_maestros_optimizados" in globals() and hasattr(cargar_datos_maestros_optimizados, "clear"):
-                                        cargar_datos_maestros_optimizados.clear()
-                                    st.cache_data.clear()
-                                    st.success(f"✅ ¡Orden de pago actualizada con éxito! Proveedor: {proveedor_a_guardar} | Estado actual: {estado_a_guardar}")
-                                    st.rerun()
+                                    if conn_uop:
+                                        with conn_uop.cursor() as cur_uop:
+                                            # Obtener el ID del proveedor seleccionado en `{db_actual}.proveedores`
+                                            proveedor_id_a_guardar = fila_ope.get("proveedor_id")
+                                            if proveedor_a_guardar:
+                                                cur_uop.execute(
+                                                    f"SELECT id FROM `{db_actual}`.proveedores WHERE TRIM(razon_social) = %s LIMIT 1",
+                                                    (proveedor_a_guardar,),
+                                                )
+                                                res_prov = cur_uop.fetchone()
+                                                if res_prov:
+                                                    proveedor_id_a_guardar = res_prov[0] if not isinstance(res_prov, dict) else res_prov.get("id")
+
+                                            cur_uop.execute(
+                                                """
+                                                UPDATE ordenes_pago
+                                                SET proveedor_id = %s, fecha_emision = %s, nro_factura = %s, monto_bruto = %s,
+                                                    retencion_islr = %s, retencion_iva = %s, monto_neto = %s,
+                                                    observaciones = %s, estado = %s
+                                                WHERE id = %s AND empresa_db = %s
+                                                """,
+                                                (
+                                                    proveedor_id_a_guardar,
+                                                    str(nueva_fecha_emision),
+                                                    nuevo_nro_fact,
+                                                    float(nuevo_monto_bruto),
+                                                    float(nueva_ret_islr),
+                                                    float(nueva_ret_iva),
+                                                    float(nuevo_neto_calc),
+                                                    nuevas_obs,
+                                                    estado_a_guardar,
+                                                    id_ope_sel,
+                                                    str(db_actual),
+                                                ),
+                                            )
+                                            conn_uop.commit()
+
+                                        cargar_datos_edicion.clear()
+                                        if "cargar_datos_conciliacion_opt" in globals() and hasattr(cargar_datos_conciliacion_opt, "clear"):
+                                            cargar_datos_conciliacion_opt.clear()
+                                        if "cargar_datos_maestros_optimizados" in globals() and hasattr(cargar_datos_maestros_optimizados, "clear"):
+                                            cargar_datos_maestros_optimizados.clear()
+                                        st.cache_data.clear()
+                                        st.success(f"✅ ¡Orden de pago actualizada con éxito! Proveedor: {proveedor_a_guardar} | Estado actual: {estado_a_guardar}")
+                                        st.rerun()
                                 except Exception as ex_uop:
                                     st.error(f"❌ Error al actualizar la orden: {ex_uop}")
+                                finally:
+                                    if conn_uop:
+                                        conn_uop.close()
 
                             if btn_del_op:
                                 try:
