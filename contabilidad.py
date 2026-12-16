@@ -8590,23 +8590,14 @@ def cobranzas_facutras(conn):
 
                     # 3. Facturas Pendientes (Selectbox 1)
                     query_pendientes = """
-                        SELECT op.id,
-                               COALESCE(p.nombre, 'Sin Proveedor') AS proveedor,
-                               p.rif,
-                               p.banco AS banco_prov,
-                               p.nro_cuenta AS cuenta_prov,
-                               op.nro_factura,
-                               op.monto_bruto,
-                               op.retencion_islr,
-                               op.retencion_iva,
-                               op.monto_neto,
-                               op.fecha_emision,
-                               op.observaciones,
-                               op.estado
+                        SELECT op.id, COALESCE(p.nombre, 'Sin Proveedor') AS proveedor, p.rif,
+                               p.banco AS banco_prov, p.nro_cuenta AS cuenta_prov,
+                               op.nro_factura, op.monto_bruto, op.retencion_islr, op.retencion_iva,
+                               op.monto_neto, op.fecha_emision, op.observaciones, op.estado, op.empresa_db
                         FROM ordenes_pago op
                         LEFT JOIN proveedores_carga p ON op.proveedor_id = p.id
-                        WHERE op.empresa_db = %s
-                          AND (op.estado IS NULL OR LOWER(TRIM(op.estado)) != 'anulada')
+                        WHERE TRIM(COALESCE(op.empresa_db, '')) = %s
+                          AND LOWER(TRIM(COALESCE(op.estado, ''))) NOT IN ('conciliado', 'pagado', 'anulado')
                         ORDER BY op.id DESC, op.fecha_emision DESC
                     """
                     df_cob_pend = ejecutar_consulta(query_pendientes, conn_c)
@@ -23026,10 +23017,11 @@ elif opcion_menu == "📝 Asientos Contables":
 
                     df_ops_activas = df_pendientes[df_pendientes["saldo_pendiente"] >= 0.01].copy()
 
-                    # 🔍 DIAGNÓSTICO TEMPORAL: verifica aquí los cálculos antes de filtrar el selectbox
-                    st.write(
-                        df_pendientes[["id", "nro_factura", "monto_neto", "abonado_previo", "saldo_pendiente", "estado"]]
-                    )
+                    # 🔍 DIAGNÓSTICO TEMPORAL: ve qué viene realmente desde SQL antes de filtrar
+                    st.caption("📋 Órdenes traídas desde SQL antes del filtro de saldo:")
+                    cols_debug = [c for c in ["id", "empresa_db", "nro_factura", "estado", "monto_neto", "abonado_previo", "saldo_pendiente"] if c in df_pendientes.columns]
+                    st.dataframe(df_pendientes[cols_debug], use_container_width=True)
+                    
 
                     if not df_ops_activas.empty:
                         st.divider()
