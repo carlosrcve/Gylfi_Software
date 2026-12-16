@@ -23974,20 +23974,33 @@ elif opcion_menu == "📝 Asientos Contables":
                                     if conn_uop:
                                         with conn_uop.cursor() as cur_uop:
                                             proveedor_id_a_guardar = fila_ope.get("proveedor_id")
-                                            if proveedor_a_guardar and proveedor_a_guardar != proveedor_actual_op:
+
+                                            # Resolver el identificador en `{db_actual}.proveedores` si cambió el proveedor
+                                            # o si la orden no tenía un proveedor_id válido asignado
+                                            debe_buscar_prov = bool(proveedor_a_guardar) and (
+                                                proveedor_a_guardar != proveedor_actual_op
+                                                or proveedor_id_a_guardar in (None, "", "nan", "None")
+                                            )
+
+                                            if debe_buscar_prov:
                                                 cur_uop.execute(
                                                     f"SELECT * FROM `{db_actual}`.proveedores WHERE TRIM(razon_social) = %s LIMIT 1",
                                                     (proveedor_a_guardar,),
                                                 )
                                                 res_prov = cur_uop.fetchone()
-                                                if res_prov and isinstance(res_prov, dict):
-                                                    for col_id in ("id", "id_proveedor", "proveedor_id"):
-                                                        if col_id in res_prov and res_prov[col_id] is not None:
-                                                            proveedor_id_a_guardar = res_prov[col_id]
-                                                            break
+                                                if res_prov:
+                                                    if isinstance(res_prov, dict):
+                                                        # Busca primero columnas ID conocidas; si no existen, usa el rif
+                                                        for col_id in ("id", "id_proveedor", "proveedor_id", "codigo", "rif"):
+                                                            if col_id in res_prov and res_prov[col_id] not in (None, ""):
+                                                                proveedor_id_a_guardar = res_prov[col_id]
+                                                                break
                                                     else:
-                                                        # Si el cursor devuelve tupla, toma la primera columna
-                                                        proveedor_id_a_guardar = res_prov[0]
+                                                        # Si el cursor devuelve tupla, toma el primer valor no vacío
+                                                        for val_col in res_prov:
+                                                            if val_col not in (None, ""):
+                                                                proveedor_id_a_guardar = val_col
+                                                                break
 
                                             cur_uop.execute(
                                                 """
@@ -24019,7 +24032,10 @@ elif opcion_menu == "📝 Asientos Contables":
                                         if "cargar_datos_maestros_optimizados" in globals() and hasattr(cargar_datos_maestros_optimizados, "clear"):
                                             cargar_datos_maestros_optimizados.clear()
                                         st.cache_data.clear()
-                                        st.success(f"✅ ¡Orden de pago actualizada con éxito! Proveedor: {proveedor_a_guardar} | Estado actual: {estado_a_guardar}")
+                                        st.success(
+                                            f"✅ ¡Orden de pago actualizada con éxito! Proveedor: {proveedor_a_guardar} "
+                                            f"(ID/Ref: {proveedor_id_a_guardar}) | Estado actual: {estado_a_guardar}"
+                                        )
                                         st.rerun()
                                 except Exception as ex_uop:
                                     st.error(f"❌ Error al actualizar la orden: {ex_uop}")
