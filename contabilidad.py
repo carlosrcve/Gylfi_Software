@@ -23059,22 +23059,49 @@ elif opcion_menu == "📝 Asientos Contables":
                         k_op_sel = f"op_sel_tab3_{db_actual}"
                         k_widget_op = f"select_op_cruce_tab3_{db_actual}"
 
-                        if k_op_sel not in st.session_state or st.session_state[k_op_sel] not in ids_ops_activas:
-                            st.session_state[k_op_sel] = int(ids_ops_activas[0])
-
-                        # Solo inicializar la key del widget si aún no existe en session_state
-                        if k_widget_op not in st.session_state or st.session_state[k_widget_op] not in ids_ops_activas:
-                            st.session_state[k_widget_op] = int(st.session_state[k_op_sel])
+                        # Asegurar lista limpia de IDs enteros únicos preservando orden
+                        ids_ops_limpios = []
+                        for _oid in ids_ops_activas:
+                            _oid_int = int(_oid)
+                            if _oid_int not in ids_ops_limpios:
+                                ids_ops_limpios.append(_oid_int)
 
                         def _sync_op_seleccionada():
-                            st.session_state[k_op_sel] = int(st.session_state[k_widget_op])
+                            val_w = st.session_state.get(k_widget_op)
+                            if val_w is not None:
+                                try:
+                                    st.session_state[k_op_sel] = int(val_w)
+                                except (ValueError, TypeError):
+                                    pass
+
+                        # 1. Resolver orden deseada (priorizando selección previa si sigue activa)
+                        op_actual_estado = st.session_state.get(k_op_sel)
+                        try:
+                            op_actual_estado = int(op_actual_estado) if op_actual_estado is not None else None
+                        except (ValueError, TypeError):
+                            op_actual_estado = None
+
+                        if op_actual_estado not in ids_ops_limpios:
+                            op_actual_estado = ids_ops_limpios[0]
+
+                        st.session_state[k_op_sel] = op_actual_estado
+
+                        # 2. Sincronizar el widget SOLO si aún no existe o su valor ya no está en las opciones activas
+                        widget_actual = st.session_state.get(k_widget_op)
+                        try:
+                            widget_actual = int(widget_actual) if widget_actual is not None else None
+                        except (ValueError, TypeError):
+                            widget_actual = None
+
+                        if widget_actual not in ids_ops_limpios:
+                            st.session_state[k_widget_op] = op_actual_estado
 
                         col_sel_op, col_btn_ref = st.columns([4.2, 1])
                         with col_sel_op:
                             selected_op_id = st.selectbox(
                                 "Selecciona la Orden de Pago a Conciliar",
-                                options=ids_ops_activas,
-                                format_func=lambda oid: mapa_labels_ops.get(oid, f"ID: {oid}"),
+                                options=ids_ops_limpios,
+                                format_func=lambda oid: mapa_labels_ops.get(int(oid), f"ID: {oid}"),
                                 key=k_widget_op,
                                 on_change=_sync_op_seleccionada,
                             )
@@ -23083,6 +23110,8 @@ elif opcion_menu == "📝 Asientos Contables":
                             st.markdown("<br>", unsafe_allow_html=True)
                             if st.button("🔄 Actualizar", key=f"btn_refrescar_ops_tab3_{db_actual}", use_container_width=True):
                                 cargar_datos_conciliacion_opt.clear()
+                                if "cargar_datos_edicion" in globals() and hasattr(cargar_datos_edicion, "clear"):
+                                    cargar_datos_edicion.clear()
                                 st.cache_data.clear()
                                 st.session_state.pop(k_widget_op, None)
                                 st.rerun()
