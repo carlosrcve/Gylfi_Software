@@ -22952,7 +22952,8 @@ elif opcion_menu == "📝 Asientos Contables":
 
                 @st.cache_data(ttl=300, show_spinner=False)
                 def cargar_datos_conciliacion_opt(empresa):
-                    b_lista, b_dict, df_ops_pend = [], {}, None
+                    b_lista, b_dict, df_ops_pend = [], {}, pd.DataFrame()
+                    conn = None
                     try:
                         conn = conectar_db(empresa)
                         if conn:
@@ -22975,20 +22976,25 @@ elif opcion_menu == "📝 Asientos Contables":
 
                             # 2. Órdenes de pago pendientes o con pago parcial por conciliar
                             query_pendientes = """
-                                SELECT op.id, COALESCE(p.nombre, 'Sin Proveedor') AS proveedor, p.rif,
-                                       p.banco AS banco_prov, p.nro_cuenta AS cuenta_prov,
+                                SELECT op.id,
+                                       COALESCE(NULLIF(TRIM(p.nombre), ''), 'Sin Proveedor') AS proveedor,
+                                       COALESCE(p.rif, '') AS rif,
+                                       COALESCE(p.banco, '') AS banco_prov,
+                                       COALESCE(p.nro_cuenta, '') AS cuenta_prov,
                                        op.nro_factura, op.monto_bruto, op.retencion_islr, op.retencion_iva,
-                                       op.monto_neto, op.fecha_emision, op.observaciones, op.estado
+                                       op.monto_neto, op.fecha_emision, op.observaciones, op.estado, op.empresa_db
                                 FROM ordenes_pago op
                                 LEFT JOIN proveedores_carga p ON op.proveedor_id = p.id
-                                WHERE op.empresa_db = %s
-                                    AND LOWER(TRIM(COALESCE(op.estado, ''))) NOT IN ('conciliado', 'pagado', 'anulado')
+                                WHERE LOWER(TRIM(COALESCE(op.empresa_db, ''))) = LOWER(TRIM(%s))
+                                  AND LOWER(TRIM(COALESCE(op.estado, ''))) NOT IN ('conciliado', 'pagado', 'pagada', 'anulado', 'anulada')
                                 ORDER BY op.id DESC, op.fecha_emision DESC
                             """
                             df_ops_pend = ejecutar_consulta(query_pendientes, conn, params=(str(empresa),))
+                    except Exception as ex_cargar:
+                        st.error(f"Error cargando datos de conciliación: {ex_cargar}")
+                    finally:
+                        if conn:
                             conn.close()
-                    except Exception:
-                        pass
                     return b_lista, b_dict, df_ops_pend
 
                 lista_bancos_detalle, dict_bancos_detalle, df_pendientes = cargar_datos_conciliacion_opt(db_actual)
@@ -23051,10 +23057,16 @@ elif opcion_menu == "📝 Asientos Contables":
                         }
 
                         k_op_sel = f"op_sel_tab3_{db_actual}"
-                        if k_op_sel not in st.session_state or st.session_state[k_op_sel] not in ids_ops_activas:
-                            st.session_state[k_op_sel] = ids_ops_activas[0]
+                        k_widget_op = f"select_op_cruce_tab3_{db_actual}"
 
-                        idx_op = ids_ops_activas.index(st.session_state[k_op_sel])
+                        # Sincronizar el estado del widget con ids_ops_activas antes de renderizar
+                        id_objetivo = st.session_state.get(k_op_sel)
+                        if id_objetivo not in ids_ops_activas:
+                            id_objetivo = ids_ops_activas[0]
+                            st.session_state[k_op_sel] = id_objetivo
+
+                        st.session_state[k_widget_op] = int(id_objetivo)
+                        idx_op = ids_ops_activas.index(int(id_objetivo))
 
                         col_sel_op, col_btn_ref = st.columns([4.2, 1])
                         with col_sel_op:
@@ -23063,13 +23075,14 @@ elif opcion_menu == "📝 Asientos Contables":
                                 options=ids_ops_activas,
                                 index=idx_op,
                                 format_func=lambda oid: mapa_labels_ops.get(oid, f"ID: {oid}"),
-                                key=f"select_op_cruce_tab3_{db_actual}",
+                                key=k_widget_op,
                             )
                             st.session_state[k_op_sel] = int(selected_op_id)
                         with col_btn_ref:
                             st.markdown("<br>", unsafe_allow_html=True)
                             if st.button("🔄 Actualizar", key=f"btn_refrescar_ops_tab3_{db_actual}", use_container_width=True):
                                 cargar_datos_conciliacion_opt.clear()
+                                st.cache_data.clear()
                                 st.rerun()
 
                         fila_op_sel = df_ops_activas[df_ops_activas["id"] == int(selected_op_id)].iloc[0]
