@@ -22858,6 +22858,32 @@ elif opcion_menu == "📝 Asientos Contables":
                         return 0.0
 
 
+                def _parsear_monto_limpio(valor_str):
+                    """Convierte montos con comas o puntos (miles/decimales) a float de forma segura."""
+                    if valor_str is None:
+                        return 0.0
+                    txt = str(valor_str).strip().replace(" ", "")
+                    if not txt:
+                        return 0.0
+
+                    if "," in txt and "." in txt:
+                        if txt.rfind(",") > txt.rfind("."):
+                            txt = txt.replace(".", "").replace(",", ".")
+                        else:
+                            txt = txt.replace(",", "")
+                    elif "," in txt:
+                        partes = txt.split(",")
+                        if len(partes) == 2 and len(partes[1]) <= 2:
+                            txt = f"{partes[0].replace('.', '')}.{partes[1]}"
+                        else:
+                            txt = txt.replace(",", "")
+
+                    try:
+                        return float(txt)
+                    except ValueError:
+                        return 0.0
+
+
                 def _extraer_total_abonado_obs(obs_texto):
                     """Suma únicamente los montos de líneas de abonos registrados ([Abono #...])."""
                     if not obs_texto:
@@ -23231,6 +23257,7 @@ elif opcion_menu == "📝 Asientos Contables":
 
                                             cargar_datos_conciliacion_opt.clear()
                                             st.session_state[f"op_sel_tab3_{db_actual}"] = int(fila_op_sel["id"])
+                                            st.rerun()
                                     except Exception as err_bm:
                                         st.error(f"❌ Error al guardar en banco_movimientos: {err_bm}")
                                     finally:
@@ -23336,6 +23363,7 @@ elif opcion_menu == "📝 Asientos Contables":
 
                                             cargar_datos_conciliacion_opt.clear()
                                             st.session_state[f"op_sel_tab3_{db_actual}"] = int(fila_op_sel["id"])
+                                            st.rerun()
                                     except Exception as ex_m:
                                         st.error(f"❌ Error al registrar el asiento contable: {ex_m}")
                                     finally:
