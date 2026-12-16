@@ -22892,7 +22892,7 @@ elif opcion_menu == "📝 Asientos Contables":
                     for linea in str(obs_texto).splitlines():
                         l_strip = linea.strip()
                         if l_strip.startswith("[Abono #") or "Abono #" in l_strip:
-                            matches = re.findall(r"Monto:\s*([0-9][0-9.,]*)", l_strip)
+                            matches = re.findall(r"Monto:\s*(?:Bs\.?|USD|\$)?\s*([0-9][0-9.,]*)", l_strip, flags=re.IGNORECASE)
                             for m in matches:
                                 total += _parsear_monto_limpio(m)
                     return round(total, 2)
@@ -22995,11 +22995,17 @@ elif opcion_menu == "📝 Asientos Contables":
                 if df_pendientes is not None and not df_pendientes.empty:
                     df_pendientes = df_pendientes.copy()
 
+                    from decimal import Decimal
+
                     def _a_float_seguro(val):
-                        if pd.isna(val):
+                        if val is None:
                             return 0.0
-                        if isinstance(val, (int, float)):
-                            return float(val)
+                        if isinstance(val, (int, float, Decimal)):
+                            try:
+                                f = float(val)
+                                return 0.0 if pd.isna(f) else f
+                            except (ValueError, TypeError):
+                                return 0.0
                         txt = str(val).strip()
                         if not txt:
                             return 0.0
