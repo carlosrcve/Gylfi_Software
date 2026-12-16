@@ -23059,7 +23059,6 @@ elif opcion_menu == "📝 Asientos Contables":
                         k_op_sel = f"op_sel_tab3_{db_actual}"
                         k_widget_op = f"select_op_cruce_tab3_{db_actual}"
 
-                        # Asegurar lista limpia de IDs enteros únicos preservando orden
                         ids_ops_limpios = []
                         for _oid in ids_ops_activas:
                             _oid_int = int(_oid)
@@ -23074,7 +23073,6 @@ elif opcion_menu == "📝 Asientos Contables":
                                 except (ValueError, TypeError):
                                     pass
 
-                        # 1. Resolver orden deseada (priorizando selección previa si sigue activa)
                         op_actual_estado = st.session_state.get(k_op_sel)
                         try:
                             op_actual_estado = int(op_actual_estado) if op_actual_estado is not None else None
@@ -23086,7 +23084,6 @@ elif opcion_menu == "📝 Asientos Contables":
 
                         st.session_state[k_op_sel] = op_actual_estado
 
-                        # 2. Sincronizar el widget SOLO si aún no existe o su valor ya no está en las opciones activas
                         widget_actual = st.session_state.get(k_widget_op)
                         try:
                             widget_actual = int(widget_actual) if widget_actual is not None else None
@@ -23166,14 +23163,24 @@ elif opcion_menu == "📝 Asientos Contables":
                                 key=f"input_fec_banco_b_{db_actual}",
                             )
                         with col_m3:
+                            max_abono_seguro = max(0.01, saldo_disp)
+                            valor_inicial_abono = round(min(saldo_disp, max_abono_seguro), 2)
+                            k_monto_inp = f"input_monto_abono_{db_actual}_{int(fila_op_sel['id'])}_{num_abono_actual}"
+                            k_estado_previo_monto = f"_prev_monto_cfg_{db_actual}_{int(fila_op_sel['id'])}_{num_abono_actual}"
+                            firma_actual = f"{saldo_disp:.2f}"
+
+                            if st.session_state.get(k_estado_previo_monto) != firma_actual:
+                                st.session_state[k_estado_previo_monto] = firma_actual
+                                st.session_state.pop(k_monto_inp, None)
+
                             monto_abono = st.number_input(
                                 f"Monto a Pagar / Abonar (Abono #{num_abono_actual})",
                                 min_value=0.01,
-                                max_value=max(0.01, saldo_disp),
-                                value=saldo_disp,
+                                max_value=max_abono_seguro,
+                                value=valor_inicial_abono,
                                 step=0.01,
                                 format="%.2f",
-                                key=f"input_monto_abono_{db_actual}_{int(fila_op_sel['id'])}_{num_abono_actual}",
+                                key=k_monto_inp,
                             )
 
                         # ------Selección de Cuenta Contable, Previsualización y Registro en Asientos------#
