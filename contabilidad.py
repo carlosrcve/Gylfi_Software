@@ -23268,22 +23268,23 @@ elif opcion_menu == "📝 Asientos Contables":
                                                 )
 
                                                 cur_bm.execute(
-                                                    """
-                                                    UPDATE ordenes_pago
-                                                    SET estado = %s,
-                                                        referencia_banco = %s,
-                                                        fecha_pago = %s,
-                                                        observaciones = %s
-                                                    WHERE id = %s AND empresa_db = %s
-                                                    """,
-                                                    (
-                                                        nuevo_estado,
-                                                        referencia_bancaria,
-                                                        str(fecha_pago_real),
-                                                        nueva_obs,
-                                                        int(fila_op_sel["id"]),
-                                                        str(db_actual),
-                                                    ),
+                                                """
+                                                UPDATE ordenes_pago
+                                                SET estado = %s,
+                                                    referencia_banco = %s,
+                                                    fecha_pago = %s,
+                                                    observaciones = %s
+                                                WHERE id = %s AND TRIM(COALESCE(empresa_db, '')) = TRIM(%s)
+                                                """,
+                                                (
+                                                    nuevo_estado,
+                                                    referencia_bancaria,
+                                                    str(fecha_pago_real),
+                                                    nueva_obs,
+                                                    int(fila_op_sel["id"]),
+                                                    str(db_actual),
+                                                ),
+
                                                 )
                                                 conn_bm.commit()
 
@@ -23421,19 +23422,17 @@ elif opcion_menu == "📝 Asientos Contables":
                 if conn_conc:
                     query_conciliados = """
                         SELECT op.id,
-                               COALESCE(p.nombre, 'Sin Proveedor') AS proveedor,
-                               op.nro_factura,
-                               op.monto_neto,
-                               op.referencia_banco,
-                               op.fecha_pago,
-                               op.estado,
-                               op.observaciones
+                               COALESCE(NULLIF(TRIM(p.nombre), ''), 'Sin Proveedor') AS proveedor,
+                               COALESCE(p.rif, '') AS rif,
+                               COALESCE(p.banco, '') AS banco_prov,
+                               COALESCE(p.nro_cuenta, '') AS cuenta_prov,
+                               op.nro_factura, op.monto_bruto, op.retencion_islr, op.retencion_iva,
+                               op.monto_neto, op.fecha_emision, op.observaciones, op.estado, op.empresa_db
                         FROM ordenes_pago op
                         LEFT JOIN proveedores_carga p ON op.proveedor_id = p.id
-                        WHERE op.empresa_db = %s
-                          AND op.estado IN ('Conciliado', 'Pago Parcial')
-                          AND op.fecha_pago BETWEEN %s AND %s
-                        ORDER BY op.fecha_pago DESC, op.id DESC
+                        WHERE TRIM(COALESCE(op.empresa_db, '')) = TRIM(%s)
+                          AND LOWER(TRIM(COALESCE(op.estado, ''))) NOT IN ('conciliado', 'pagado', 'pagada', 'anulado', 'anulada')
+                        ORDER BY op.id DESC, op.fecha_emision DESC
                     """
                     df_conciliados = ejecutar_consulta(query_conciliados, conn_conc, params=(str(db_actual), str(fecha_desde), str(fecha_hasta)))
                     conn_conc.close()
