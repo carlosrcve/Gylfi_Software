@@ -23059,23 +23059,24 @@ elif opcion_menu == "📝 Asientos Contables":
                         k_op_sel = f"op_sel_tab3_{db_actual}"
                         k_widget_op = f"select_op_cruce_tab3_{db_actual}"
 
-                        # Sincronizar el estado del widget con ids_ops_activas antes de renderizar
-                        id_objetivo = st.session_state.get(k_op_sel)
-                        if id_objetivo not in ids_ops_activas:
-                            id_objetivo = ids_ops_activas[0]
-                            st.session_state[k_op_sel] = id_objetivo
+                        if k_op_sel not in st.session_state or st.session_state[k_op_sel] not in ids_ops_activas:
+                            st.session_state[k_op_sel] = int(ids_ops_activas[0])
 
-                        st.session_state[k_widget_op] = int(id_objetivo)
-                        idx_op = ids_ops_activas.index(int(id_objetivo))
+                        # Solo inicializar la key del widget si aún no existe en session_state
+                        if k_widget_op not in st.session_state or st.session_state[k_widget_op] not in ids_ops_activas:
+                            st.session_state[k_widget_op] = int(st.session_state[k_op_sel])
+
+                        def _sync_op_seleccionada():
+                            st.session_state[k_op_sel] = int(st.session_state[k_widget_op])
 
                         col_sel_op, col_btn_ref = st.columns([4.2, 1])
                         with col_sel_op:
                             selected_op_id = st.selectbox(
                                 "Selecciona la Orden de Pago a Conciliar",
                                 options=ids_ops_activas,
-                                index=idx_op,
                                 format_func=lambda oid: mapa_labels_ops.get(oid, f"ID: {oid}"),
                                 key=k_widget_op,
+                                on_change=_sync_op_seleccionada,
                             )
                             st.session_state[k_op_sel] = int(selected_op_id)
                         with col_btn_ref:
@@ -23083,6 +23084,7 @@ elif opcion_menu == "📝 Asientos Contables":
                             if st.button("🔄 Actualizar", key=f"btn_refrescar_ops_tab3_{db_actual}", use_container_width=True):
                                 cargar_datos_conciliacion_opt.clear()
                                 st.cache_data.clear()
+                                st.session_state.pop(k_widget_op, None)
                                 st.rerun()
 
                         fila_op_sel = df_ops_activas[df_ops_activas["id"] == int(selected_op_id)].iloc[0]
