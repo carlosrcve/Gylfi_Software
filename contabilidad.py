@@ -23035,11 +23035,6 @@ elif opcion_menu == "📝 Asientos Contables":
 
                     df_ops_activas = df_pendientes[df_pendientes["saldo_pendiente"] >= 0.01].copy()
 
-                    # 🔍 DIAGNÓSTICO TEMPORAL: ve qué viene realmente desde SQL antes de filtrar
-                    st.caption("📋 Órdenes traídas desde SQL antes del filtro de saldo:")
-                    cols_debug = [c for c in ["id", "empresa_db", "nro_factura", "estado", "monto_neto", "abonado_previo", "saldo_pendiente"] if c in df_pendientes.columns]
-                    st.dataframe(df_pendientes[cols_debug], use_container_width=True)
-                    
 
                     if not df_ops_activas.empty:
                         st.divider()
