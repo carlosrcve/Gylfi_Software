@@ -8590,13 +8590,25 @@ def cobranzas_facutras(conn):
 
                     # 3. Facturas Pendientes (Selectbox 1)
                     query_pendientes = """
-                        SELECT op.id, COALESCE(p.nombre, 'Sin Proveedor') AS proveedor, p.rif,
-                               p.banco AS banco_prov, p.nro_cuenta AS cuenta_prov,
-                               op.nro_factura, op.monto_bruto, op.retencion_islr, op.retencion_iva,
-                               op.monto_neto, op.fecha_emision, op.observaciones, op.estado, op.empresa_db
+                        SELECT
+                            op.id,
+                            COALESCE(NULLIF(TRIM(p.nombre), ''), 'Sin Proveedor') AS proveedor,
+                            COALESCE(p.rif, '') AS rif,
+                            COALESCE(p.banco, '') AS banco_prov,
+                            COALESCE(p.nro_cuenta, '') AS cuenta_prov,
+                            op.nro_factura,
+                            op.monto_bruto,
+                            op.retencion_islr,
+                            op.retencion_iva,
+                            op.monto_neto,
+                            op.fecha_emision,
+                            op.observaciones,
+                            op.estado,
+                            op.empresa_db
                         FROM ordenes_pago op
-                        LEFT JOIN proveedores_carga p ON op.proveedor_id = p.id
-                        WHERE TRIM(COALESCE(op.empresa_db, '')) = %s
+                        LEFT JOIN proveedores_carga p
+                            ON TRIM(CAST(op.proveedor_id AS CHAR)) = TRIM(CAST(p.id AS CHAR))
+                        WHERE LOWER(TRIM(COALESCE(op.empresa_db, ''))) = LOWER(TRIM(%s))
                           AND LOWER(TRIM(COALESCE(op.estado, ''))) NOT IN ('conciliado', 'pagado', 'anulado')
                         ORDER BY op.id DESC, op.fecha_emision DESC
                     """
@@ -23962,19 +23974,17 @@ elif opcion_menu == "📝 Asientos Contables":
                                     if conn_uop:
                                         with conn_uop.cursor() as cur_uop:
                                             proveedor_id_a_guardar = fila_ope.get("proveedor_id")
-
-                                            if proveedor_a_guardar:
+                                            if proveedor_a_guardar and proveedor_a_guardar != proveedor_actual_op:
                                                 cur_uop.execute(
                                                     f"SELECT * FROM `{db_actual}`.proveedores WHERE TRIM(razon_social) = %s LIMIT 1",
                                                     (proveedor_a_guardar,),
                                                 )
                                                 res_prov = cur_uop.fetchone()
-                                                if res_prov:
-                                                    if isinstance(res_prov, dict):
-                                                        for col_candidata in ("id", "id_proveedor", "proveedor_id", "codigo", "rif"):
-                                                            if col_candidata in res_prov and res_prov[col_candidata] is not None:
-                                                                proveedor_id_a_guardar = res_prov[col_candidata]
-                                                                break
+                                                if res_prov and isinstance(res_prov, dict):
+                                                    for col_id in ("id", "id_proveedor", "proveedor_id"):
+                                                        if col_id in res_prov and res_prov[col_id] is not None:
+                                                            proveedor_id_a_guardar = res_prov[col_id]
+                                                            break
                                                     else:
                                                         # Si el cursor devuelve tupla, toma la primera columna
                                                         proveedor_id_a_guardar = res_prov[0]
