@@ -23968,50 +23968,50 @@ elif opcion_menu == "📝 Asientos Contables":
                                 conn_uop = None
                                 try:
                                     estado_a_guardar = str(nuevo_estado_op or "pendiente").strip().lower()
-                                    proveedor_a_guardar = str(nuevo_proveedor_op or "").strip()
+                                    razon_social_sel = str(nuevo_proveedor_op or "").strip()
 
                                     conn_uop = conectar_db(db_actual)
                                     if conn_uop:
                                         with conn_uop.cursor() as cur_uop:
-                                            proveedor_id_a_guardar = fila_ope.get("proveedor_id")
+                                            # Conserva el código actual si existe
+                                            raw_id_actual = fila_ope.get("proveedor_id")
+                                            codigo_prov_a_guardar = None
+                                            if raw_id_actual is not None and str(raw_id_actual).strip() not in ("", "nan", "None"):
+                                                try:
+                                                    codigo_prov_a_guardar = int(float(raw_id_actual))
+                                                except (ValueError, TypeError):
+                                                    codigo_prov_a_guardar = None
 
-                                            # Resolver el identificador en `{db_actual}.proveedores` si cambió el proveedor
-                                            # o si la orden no tenía un proveedor_id válido asignado
-                                            debe_buscar_prov = bool(proveedor_a_guardar) and (
-                                                proveedor_a_guardar != proveedor_actual_op
-                                                or proveedor_id_a_guardar in (None, "", "nan", "None")
-                                            )
-
-                                            if debe_buscar_prov:
+                                            # Busca el código numérico de la razón social seleccionada
+                                            if razon_social_sel:
                                                 cur_uop.execute(
                                                     f"SELECT * FROM `{db_actual}`.proveedores WHERE TRIM(razon_social) = %s LIMIT 1",
-                                                    (proveedor_a_guardar,),
+                                                    (razon_social_sel,),
                                                 )
                                                 res_prov = cur_uop.fetchone()
                                                 if res_prov:
-                                                    if isinstance(res_prov, dict):
-                                                        # Busca primero columnas ID conocidas; si no existen, usa el rif
-                                                        for col_id in ("id", "id_proveedor", "proveedor_id", "codigo", "rif"):
-                                                            if col_id in res_prov and res_prov[col_id] not in (None, ""):
-                                                                proveedor_id_a_guardar = res_prov[col_id]
-                                                                break
-                                                    else:
-                                                        # Si el cursor devuelve tupla, toma el primer valor no vacío
-                                                        for val_col in res_prov:
-                                                            if val_col not in (None, ""):
-                                                                proveedor_id_a_guardar = val_col
-                                                                break
+                                                    valores = list(res_prov.values()) if isinstance(res_prov, dict) else list(res_prov)
+                                                    for val in valores:
+                                                        if val is not None and str(val).strip().isdigit():
+                                                            codigo_prov_a_guardar = int(str(val).strip())
+                                                            break
 
                                             cur_uop.execute(
                                                 """
                                                 UPDATE ordenes_pago
-                                                SET proveedor_id = %s, fecha_emision = %s, nro_factura = %s, monto_bruto = %s,
-                                                    retencion_islr = %s, retencion_iva = %s, monto_neto = %s,
-                                                    observaciones = %s, estado = %s
-                                                WHERE id = %s AND empresa_db = %s
+                                                SET proveedor_id = %s,
+                                                    fecha_emision = %s,
+                                                    nro_factura = %s,
+                                                    monto_bruto = %s,
+                                                    retencion_islr = %s,
+                                                    retencion_iva = %s,
+                                                    monto_neto = %s,
+                                                    observaciones = %s,
+                                                    estado = %s
+                                                WHERE id = %s AND TRIM(COALESCE(empresa_db, '')) = TRIM(%s)
                                                 """,
                                                 (
-                                                    proveedor_id_a_guardar,
+                                                    codigo_prov_a_guardar,
                                                     str(nueva_fecha_emision),
                                                     nuevo_nro_fact,
                                                     float(nuevo_monto_bruto),
@@ -24020,23 +24020,27 @@ elif opcion_menu == "📝 Asientos Contables":
                                                     float(nuevo_neto_calc),
                                                     nuevas_obs,
                                                     estado_a_guardar,
-                                                    id_ope_sel,
+                                                    int(id_ope_sel),
                                                     str(db_actual),
                                                 ),
                                             )
+                                            filas_afectadas = cur_uop.rowcount
                                             conn_uop.commit()
 
-                                        cargar_datos_edicion.clear()
-                                        if "cargar_datos_conciliacion_opt" in globals() and hasattr(cargar_datos_conciliacion_opt, "clear"):
-                                            cargar_datos_conciliacion_opt.clear()
-                                        if "cargar_datos_maestros_optimizados" in globals() and hasattr(cargar_datos_maestros_optimizados, "clear"):
-                                            cargar_datos_maestros_optimizados.clear()
-                                        st.cache_data.clear()
-                                        st.success(
-                                            f"✅ ¡Orden de pago actualizada con éxito! Proveedor: {proveedor_a_guardar} "
-                                            f"(ID/Ref: {proveedor_id_a_guardar}) | Estado actual: {estado_a_guardar}"
-                                        )
-                                        st.rerun()
+                                        if filas_afectadas == 0:
+                                            st.warning(f"⚠️ No se actualizó ninguna fila para ID={id_ope_sel} y empresa_db='{db_actual}'.")
+                                        else:
+                                            cargar_datos_edicion.clear()
+                                            if "cargar_datos_conciliacion_opt" in globals() and hasattr(cargar_datos_conciliacion_opt, "clear"):
+                                                cargar_datos_conciliacion_opt.clear()
+                                            if "cargar_datos_maestros_optimizados" in globals() and hasattr(cargar_datos_maestros_optimizados, "clear"):
+                                                cargar_datos_maestros_optimizados.clear()
+                                            st.cache_data.clear()
+                                            st.session_state[f"msg_op_ok_{db_actual}"] = (
+                                                f"✅ Orden #{id_ope_sel} actualizada | Proveedor: {razon_social_sel} "
+                                                f"(código proveedor_id={codigo_prov_a_guardar}) | Estado: {estado_a_guardar}"
+                                            )
+                                            st.rerun()
                                 except Exception as ex_uop:
                                     st.error(f"❌ Error al actualizar la orden: {ex_uop}")
                                 finally:
