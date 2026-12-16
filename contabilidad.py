@@ -23798,6 +23798,10 @@ elif opcion_menu == "📝 Asientos Contables":
                             return "Conciliado"
                         return "Pago Parcial"
 
+                    msg_key_op = f"msg_op_ok_{db_actual}"
+                    if st.session_state.get(msg_key_op):
+                        st.success(st.session_state.pop(msg_key_op))
+
                     df_op_edit = cargar_datos_edicion(db_actual, "ordenes", fec_desde_edit, fec_hasta_edit)
                     
                     if df_op_edit is not None and not df_op_edit.empty:
@@ -23806,6 +23810,85 @@ elif opcion_menu == "📝 Asientos Contables":
                             df_op_edit["proveedor"] = ""
                         if "observaciones" not in df_op_edit.columns:
                             df_op_edit["observaciones"] = ""
+
+                        # 1. Limpiar NaN / None reales para que nunca aparezca "nan"
+                        df_op_edit["proveedor"] = (
+                            df_op_edit["proveedor"]
+                            .fillna("")
+                            .astype(str)
+                            .replace({"nan": "", "None": "", "NULL": "", "N/A": ""})
+                            .str.strip()
+                        )
+
+                        # 2. Cargar catálogo de proveedores con su ID entero real
+                        mapa_id_a_nombre = {}
+                        mapa_nombre_a_id = {}
+                        conn_prov_op = conectar_db(db_actual)
+                        if conn_prov_op:
+                            try:
+                                # Tabla proveedores_carga (misma que usa conciliación)
+                                try:
+                                    df_pc = pd.read_sql(
+                                        "SELECT id, nombre FROM proveedores_carga WHERE nombre IS NOT NULL AND TRIM(nombre) != '' ORDER BY nombre ASC",
+                                        conn_prov_op,
+                                    )
+                                    if df_pc is not None and not df_pc.empty:
+                                        for _, rp in df_pc.iterrows():
+                                            pid = int(rp["id"])
+                                            nom = str(rp["nombre"]).strip()
+                                            mapa_id_a_nombre[pid] = nom
+                                            if nom not in mapa_nombre_a_id:
+                                                mapa_nombre_a_id[nom] = pid
+                                except Exception:
+                                    pass
+
+                                # Complementar con `{db_actual}.proveedores`
+                                try:
+                                    df_p_emp = pd.read_sql(
+                                        f"SELECT * FROM `{db_actual}`.proveedores WHERE razon_social IS NOT NULL AND TRIM(razon_social) != '' ORDER BY razon_social ASC",
+                                        conn_prov_op,
+                                    )
+                                    if df_p_emp is not None and not df_p_emp.empty:
+                                        col_id_emp = next(
+                                            (c for c in ("id", "id_proveedor", "proveedor_id", "codigo") if c in df_p_emp.columns),
+                                            None,
+                                        )
+                                        for _, rp in df_p_emp.iterrows():
+                                            rs = str(rp.get("razon_social") or "").strip()
+                                            if not rs:
+                                                continue
+                                            if col_id_emp and pd.notnull(rp.get(col_id_emp)):
+                                                try:
+                                                    pid_emp = int(float(rp[col_id_emp]))
+                                                    mapa_id_a_nombre.setdefault(pid_emp, rs)
+                                                    mapa_nombre_a_id.setdefault(rs, pid_emp)
+                                                except (ValueError, TypeError):
+                                                    mapa_nombre_a_id.setdefault(rs, None)
+                                            else:
+                                                mapa_nombre_a_id.setdefault(rs, None)
+                                except Exception:
+                                    pass
+                            finally:
+                                conn_prov_op.close()
+
+                        # 3. Rellenar el nombre del proveedor en df_op_edit usando proveedor_id si venía vacío
+                        if "proveedor_id" in df_op_edit.columns and mapa_id_a_nombre:
+                            def _resolver_nombre_prov(row):
+                                nom_actual = str(row.get("proveedor") or "").strip()
+                                if nom_actual:
+                                    return nom_actual
+                                raw_pid = row.get("proveedor_id")
+                                if pd.notnull(raw_pid):
+                                    try:
+                                        pid_int = int(float(raw_pid))
+                                        return mapa_id_a_nombre.get(pid_int, f"Código #{pid_int}")
+                                    except (ValueError, TypeError):
+                                        pass
+                                return "Sin Proveedor"
+
+                            df_op_edit["proveedor"] = df_op_edit.apply(_resolver_nombre_prov, axis=1)
+                        else:
+                            df_op_edit["proveedor"] = df_op_edit["proveedor"].replace("", "Sin Proveedor")
 
                         st.markdown(f"📊 Se encontraron **{len(df_op_edit)}** orden(es) de pago en el rango seleccionado:")
                         
@@ -23836,7 +23919,7 @@ elif opcion_menu == "📝 Asientos Contables":
 
                         dict_ope = {
                             (
-                                f"ID: {r['id']} | Prov: {r['proveedor'] or 'N/A'} | Fecha: {r['fecha_emision']} | "
+                                f"ID: {r['id']} | Prov: {r['proveedor'] or 'Sin Proveedor'} | Fecha: {r['fecha_emision']} | "
                                 f"Factura: {r['nro_factura']} | Bruto: {float(r['monto_bruto']):,.2f} | "
                                 f"Neto: {float(r['monto_neto']):,.2f} | Estado: {r['estado']}"
                             ): r
@@ -23851,37 +23934,16 @@ elif opcion_menu == "📝 Asientos Contables":
                         fila_ope = dict_ope[sel_ope_label]
                         id_ope_sel = fila_ope["id"]
 
-                        # Cargar proveedores desde `{db_actual}.proveedores` ordenados por razon_social
-                        lista_proveedores_op = []
-                        mapa_prov_rif = {}
-                        conn_prov_op = conectar_db(db_actual)
-                        if conn_prov_op:
-                            try:
-                                df_prov_op = pd.read_sql(
-                                    f"""
-                                    SELECT rif, razon_social
-                                    FROM `{db_actual}`.proveedores
-                                    WHERE razon_social IS NOT NULL AND TRIM(razon_social) != ''
-                                    ORDER BY razon_social ASC
-                                    """,
-                                    conn_prov_op,
-                                )
-                                if df_prov_op is not None and not df_prov_op.empty:
-                                    for _, rp in df_prov_op.iterrows():
-                                        rs = str(rp.get("razon_social") or "").strip()
-                                        rf = str(rp.get("rif") or "").strip()
-                                        if rs and rs not in lista_proveedores_op:
-                                            lista_proveedores_op.append(rs)
-                                            mapa_prov_rif[rs] = rf
-                            finally:
-                                conn_prov_op.close()
-
+                        lista_proveedores_op = sorted(mapa_nombre_a_id.keys())
                         proveedor_actual_op = str(fila_ope.get("proveedor") or "").strip()
+                        if proveedor_actual_op in ("nan", "None", "NULL"):
+                            proveedor_actual_op = ""
+
                         if proveedor_actual_op and proveedor_actual_op not in lista_proveedores_op:
                             lista_proveedores_op.insert(0, proveedor_actual_op)
 
                         if not lista_proveedores_op:
-                            lista_proveedores_op = [proveedor_actual_op or ""]
+                            lista_proveedores_op = [proveedor_actual_op or "Sin Proveedor"]
 
                         idx_prov_op = (
                             lista_proveedores_op.index(proveedor_actual_op)
@@ -23892,7 +23954,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         with st.form(f"form_editar_orden_pago_{id_ope_sel}"):
                             st.markdown(
                                 f"**Modificando la Orden ID:** `{id_ope_sel}` | "
-                                f"**Proveedor:** `{fila_ope['proveedor'] or 'N/A'}` | "
+                                f"**Proveedor:** `{proveedor_actual_op or 'Sin Proveedor'}` | "
                                 f"**Fecha Emisión Actual:** {fila_ope['fecha_emision']}"
                             )
 
@@ -23970,32 +24032,20 @@ elif opcion_menu == "📝 Asientos Contables":
                                     estado_a_guardar = str(nuevo_estado_op or "pendiente").strip().lower()
                                     razon_social_sel = str(nuevo_proveedor_op or "").strip()
 
+                                    raw_id_actual = fila_ope.get("proveedor_id")
+                                    codigo_prov_a_guardar = None
+                                    if raw_id_actual is not None and pd.notnull(raw_id_actual):
+                                        try:
+                                            codigo_prov_a_guardar = int(float(raw_id_actual))
+                                        except (ValueError, TypeError):
+                                            codigo_prov_a_guardar = None
+
+                                    if razon_social_sel in mapa_nombre_a_id and mapa_nombre_a_id[razon_social_sel] is not None:
+                                        codigo_prov_a_guardar = int(mapa_nombre_a_id[razon_social_sel])
+
                                     conn_uop = conectar_db(db_actual)
                                     if conn_uop:
                                         with conn_uop.cursor() as cur_uop:
-                                            # Conserva el código actual si existe
-                                            raw_id_actual = fila_ope.get("proveedor_id")
-                                            codigo_prov_a_guardar = None
-                                            if raw_id_actual is not None and str(raw_id_actual).strip() not in ("", "nan", "None"):
-                                                try:
-                                                    codigo_prov_a_guardar = int(float(raw_id_actual))
-                                                except (ValueError, TypeError):
-                                                    codigo_prov_a_guardar = None
-
-                                            # Busca el código numérico de la razón social seleccionada
-                                            if razon_social_sel:
-                                                cur_uop.execute(
-                                                    f"SELECT * FROM `{db_actual}`.proveedores WHERE TRIM(razon_social) = %s LIMIT 1",
-                                                    (razon_social_sel,),
-                                                )
-                                                res_prov = cur_uop.fetchone()
-                                                if res_prov:
-                                                    valores = list(res_prov.values()) if isinstance(res_prov, dict) else list(res_prov)
-                                                    for val in valores:
-                                                        if val is not None and str(val).strip().isdigit():
-                                                            codigo_prov_a_guardar = int(str(val).strip())
-                                                            break
-
                                             cur_uop.execute(
                                                 """
                                                 UPDATE ordenes_pago
@@ -24036,9 +24086,9 @@ elif opcion_menu == "📝 Asientos Contables":
                                             if "cargar_datos_maestros_optimizados" in globals() and hasattr(cargar_datos_maestros_optimizados, "clear"):
                                                 cargar_datos_maestros_optimizados.clear()
                                             st.cache_data.clear()
-                                            st.session_state[f"msg_op_ok_{db_actual}"] = (
+                                            st.session_state[msg_key_op] = (
                                                 f"✅ Orden #{id_ope_sel} actualizada | Proveedor: {razon_social_sel} "
-                                                f"(código proveedor_id={codigo_prov_a_guardar}) | Estado: {estado_a_guardar}"
+                                                f"(proveedor_id={codigo_prov_a_guardar}) | Estado: {estado_a_guardar}"
                                             )
                                             st.rerun()
                                 except Exception as ex_uop:
@@ -24048,25 +24098,29 @@ elif opcion_menu == "📝 Asientos Contables":
                                         conn_uop.close()
 
                             if btn_del_op:
+                                conn_dop = None
                                 try:
                                     conn_dop = conectar_db(db_actual)
-                                    with conn_dop.cursor() as cur_dop:
-                                        cur_dop.execute(
-                                            "DELETE FROM ordenes_pago WHERE id = %s AND empresa_db = %s",
-                                            (id_ope_sel, str(db_actual)),
-                                        )
-                                        conn_dop.commit()
-                                    conn_dop.close()
-                                    cargar_datos_edicion.clear()
-                                    if "cargar_datos_conciliacion_opt" in globals() and hasattr(cargar_datos_conciliacion_opt, "clear"):
-                                        cargar_datos_conciliacion_opt.clear()
-                                    if "cargar_datos_maestros_optimizados" in globals() and hasattr(cargar_datos_maestros_optimizados, "clear"):
-                                        cargar_datos_maestros_optimizados.clear()
-                                    st.cache_data.clear()
-                                    st.success("🗑️ Orden de pago eliminada con éxito.")
-                                    st.rerun()
+                                    if conn_dop:
+                                        with conn_dop.cursor() as cur_dop:
+                                            cur_dop.execute(
+                                                "DELETE FROM ordenes_pago WHERE id = %s AND TRIM(COALESCE(empresa_db, '')) = TRIM(%s)",
+                                                (int(id_ope_sel), str(db_actual)),
+                                            )
+                                            conn_dop.commit()
+                                        cargar_datos_edicion.clear()
+                                        if "cargar_datos_conciliacion_opt" in globals() and hasattr(cargar_datos_conciliacion_opt, "clear"):
+                                            cargar_datos_conciliacion_opt.clear()
+                                        if "cargar_datos_maestros_optimizados" in globals() and hasattr(cargar_datos_maestros_optimizados, "clear"):
+                                            cargar_datos_maestros_optimizados.clear()
+                                        st.cache_data.clear()
+                                        st.session_state[msg_key_op] = f"🗑️ Orden #{id_ope_sel} eliminada con éxito."
+                                        st.rerun()
                                 except Exception as ex_dop:
                                     st.error(f"❌ Error al eliminar la orden: {ex_dop}")
+                                finally:
+                                    if conn_dop:
+                                        conn_dop.close()
                         # ==========================================
                         # 🧩 GESTIÓN PUNTUAL DE ABONOS / PAGOS PARCIALES
                         # ==========================================
