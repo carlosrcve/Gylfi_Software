@@ -23456,7 +23456,6 @@ elif opcion_menu == "📝 Asientos Contables":
                 st.markdown("### 📜 Historial de Pagos Conciliados y Estado de Cuenta Interno")
                 st.markdown("Consulta, filtra por rango de fechas, edita referencias/abonos o revierte los pagos conciliados según tu control interno.")
 
-
                 col_fec1, col_fec2 = st.columns(2)
                 with col_fec1:
                     fecha_desde = st.date_input("Historial Desde", key=f"hist_fecha_desde_{db_actual}")
@@ -23473,14 +23472,18 @@ elif opcion_menu == "📝 Asientos Contables":
                                COALESCE(p.banco, '') AS banco_prov,
                                COALESCE(p.nro_cuenta, '') AS cuenta_prov,
                                op.nro_factura, op.monto_bruto, op.retencion_islr, op.retencion_iva,
-                               op.monto_neto, op.fecha_emision, op.observaciones, op.estado, op.empresa_db
+                               op.monto_neto, op.fecha_emision, op.fecha_pago, op.referencia_banco,
+                               op.observaciones, op.estado, op.empresa_db
                         FROM ordenes_pago op
                         LEFT JOIN proveedores_carga p ON op.proveedor_id = p.id
                         WHERE TRIM(COALESCE(op.empresa_db, '')) = TRIM(%s)
-                          AND LOWER(TRIM(COALESCE(op.estado, ''))) NOT IN ('conciliado', 'pagado', 'pagada', 'anulado', 'anulada')
+                          AND (
+                                LOWER(TRIM(COALESCE(op.estado, ''))) IN ('conciliado', 'pago parcial', 'pagado', 'pagada')
+                                OR COALESCE(op.observaciones, '') LIKE '%%[Abono #%%'
+                              )
                         ORDER BY op.id DESC, op.fecha_emision DESC
                     """
-                    df_conciliados = ejecutar_consulta(query_conciliados, conn_conc, params=(str(db_actual), str(fecha_desde), str(fecha_hasta)))
+                    df_conciliados = ejecutar_consulta(query_conciliados, conn_conc, params=(str(db_actual),))
                     conn_conc.close()
 
                 if df_conciliados is not None and not df_conciliados.empty:
@@ -23488,6 +23491,20 @@ elif opcion_menu == "📝 Asientos Contables":
                     df_conciliados["monto_neto"] = pd.to_numeric(df_conciliados["monto_neto"], errors="coerce").fillna(0.0)
                     if "observaciones" not in df_conciliados.columns:
                         df_conciliados["observaciones"] = ""
+                    if "referencia_banco" not in df_conciliados.columns:
+                        df_conciliados["referencia_banco"] = ""
+                    if "fecha_pago" not in df_conciliados.columns:
+                        df_conciliados["fecha_pago"] = None
+
+                    # Filtro opcional por rango de fechas (sobre fecha_pago o fecha_emision)
+                    if fecha_desde and fecha_hasta:
+                        f_ref = pd.to_datetime(df_conciliados["fecha_pago"], errors="coerce").fillna(
+                            pd.to_datetime(df_conciliados["fecha_emision"], errors="coerce")
+                        )
+                        mask_fec = (f_ref.dt.date >= fecha_desde) & (f_ref.dt.date <= fecha_hasta)
+                        if mask_fec.any():
+                            df_conciliados = df_conciliados[mask_fec].copy()
+
                     df_conciliados["monto_abonado"] = df_conciliados["observaciones"].apply(_extraer_total_abonado_obs)
                     df_conciliados["saldo_pendiente"] = (df_conciliados["monto_neto"] - df_conciliados["monto_abonado"]).clip(lower=0.0).round(2)
 
@@ -23569,7 +23586,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                                     fecha_pago = %s,
                                                     observaciones = %s,
                                                     estado = %s
-                                                WHERE id = %s AND empresa_db = %s
+                                                WHERE id = %s AND TRIM(COALESCE(empresa_db, '')) = TRIM(%s)
                                                 """,
                                                 (
                                                     nuevo_ref_banco.strip(),
@@ -23583,6 +23600,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                             conn_edit.commit()
                                         conn_edit.close()
                                         cargar_datos_conciliacion_opt.clear()
+                                        st.cache_data.clear()
                                         st.success(f"✅ ¡Pago ID #{id_hist_sel} actualizado correctamente! Estado: {estado_calc}.")
                                         st.rerun()
                                 except Exception as err_ed:
@@ -23601,18 +23619,18 @@ elif opcion_menu == "📝 Asientos Contables":
                                                     referencia_banco = NULL,
                                                     fecha_pago = NULL,
                                                     observaciones = NULL
-                                                WHERE id = %s AND empresa_db = %s
+                                                WHERE id = %s AND TRIM(COALESCE(empresa_db, '')) = TRIM(%s)
                                                 """,
                                                 (id_hist_sel, str(db_actual)),
                                             )
                                             conn_rev.commit()
                                         conn_rev.close()
                                         cargar_datos_conciliacion_opt.clear()
+                                        st.cache_data.clear()
                                         st.warning(f"⚠️ El pago ID #{id_hist_sel} ha sido devuelto a estado **Pendiente**.")
                                         st.rerun()
                                 except Exception as err_rev:
                                     st.error(f"❌ Error al revertir el registro: {err_rev}")
-
                     st.markdown("---")
 
                     @st.cache_data(show_spinner=False)
