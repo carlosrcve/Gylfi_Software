@@ -22837,6 +22837,27 @@ elif opcion_menu == "📝 Asientos Contables":
                         n += 1
                     return n, f"PAGO-{n_factura}-AB{n}"
 
+                def _parsear_monto_limpio(valor_str: str) -> float:
+                    txt = str(valor_str or "").strip()
+                    if not txt:
+                        return 0.0
+                    if "," in txt and "." in txt:
+                        if txt.rfind(",") > txt.rfind("."):
+                            txt = txt.replace(".", "").replace(",", ".")
+                        else:
+                            txt = txt.replace(",", "")
+                    elif "," in txt:
+                        partes = txt.split(",")
+                        if len(partes) == 2 and len(partes[1]) <= 2:
+                            txt = f"{partes[0].replace('.', '')}.{partes[1]}"
+                        else:
+                            txt = txt.replace(",", "")
+                    try:
+                        return float(txt)
+                    except ValueError:
+                        return 0.0
+
+
                 def _extraer_total_abonado_obs(obs_texto):
                     """Suma únicamente los montos de líneas de abonos registrados ([Abono #...])."""
                     if not obs_texto:
@@ -22845,12 +22866,9 @@ elif opcion_menu == "📝 Asientos Contables":
                     for linea in str(obs_texto).splitlines():
                         l_strip = linea.strip()
                         if l_strip.startswith("[Abono #") or "Abono #" in l_strip:
-                            matches = re.findall(r"Monto:\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)", l_strip)
+                            matches = re.findall(r"Monto:\s*([0-9][0-9.,]*)", l_strip)
                             for m in matches:
-                                try:
-                                    total += float(m.replace(",", ""))
-                                except ValueError:
-                                    pass
+                                total += _parsear_monto_limpio(m)
                     return round(total, 2)
 
                 def _contar_abonos_obs(obs_texto):
@@ -22934,8 +22952,8 @@ elif opcion_menu == "📝 Asientos Contables":
                                        op.monto_neto, op.fecha_emision, op.observaciones, op.estado
                                 FROM ordenes_pago op
                                 LEFT JOIN proveedores_carga p ON op.proveedor_id = p.id
-                                WHERE op.empresa_db = %s 
-                                  AND (op.estado NOT IN ('Conciliado', 'Pagado') OR op.estado IS NULL)
+                                WHERE op.empresa_db = %s
+                                    AND LOWER(TRIM(COALESCE(op.estado, ''))) NOT IN ('conciliado', 'pagado', 'anulado')
                                 ORDER BY op.id DESC, op.fecha_emision DESC
                             """
                             df_ops_pend = ejecutar_consulta(query_pendientes, conn, params=(str(empresa),))
@@ -23213,7 +23231,6 @@ elif opcion_menu == "📝 Asientos Contables":
 
                                             cargar_datos_conciliacion_opt.clear()
                                             st.session_state[f"op_sel_tab3_{db_actual}"] = int(fila_op_sel["id"])
-                                            st.rerun()
                                     except Exception as err_bm:
                                         st.error(f"❌ Error al guardar en banco_movimientos: {err_bm}")
                                     finally:
@@ -23319,7 +23336,6 @@ elif opcion_menu == "📝 Asientos Contables":
 
                                             cargar_datos_conciliacion_opt.clear()
                                             st.session_state[f"op_sel_tab3_{db_actual}"] = int(fila_op_sel["id"])
-                                            st.rerun()
                                     except Exception as ex_m:
                                         st.error(f"❌ Error al registrar el asiento contable: {ex_m}")
                                     finally:
