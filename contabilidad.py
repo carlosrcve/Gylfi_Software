@@ -20135,7 +20135,6 @@ elif opcion_menu == "📝 Asientos Contables":
                                         st.cache_data.clear()
                                         st.success("¡Registros actualizados correctamente en la base de datos!")
                                         st.balloons()
-                                        st.rerun()
                                     else:
                                         st.error("Error al guardar en la base de datos.")
                             except Exception as e:
@@ -23427,7 +23426,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                                         fecha_pago = %s,
                                                         estado = %s,
                                                         observaciones = %s
-                                                    WHERE id = %s AND empresa_db = %s
+                                                    WHERE id = %s AND TRIM(COALESCE(empresa_db, '')) = TRIM(%s)
                                                     """,
                                                     (
                                                         referencia_bancaria,
@@ -23441,14 +23440,19 @@ elif opcion_menu == "📝 Asientos Contables":
                                                 conn_update.commit()
 
                                             cargar_datos_conciliacion_opt.clear()
+                                            st.cache_data.clear()
                                             st.session_state[f"op_sel_tab3_{db_actual}"] = int(fila_op_sel["id"])
+                                            st.success(
+                                                f"✅ Asiento `{n_comp_asiento}` y **Abono #{num_abono_seguro}** por **{monto_a_pagar:,.2f}** "
+                                                f"registrados en Libro Diario. Estado de la orden: **{nuevo_estado}** "
+                                                f"(Saldo restante: **{nuevo_saldo:,.2f}**)."
+                                            )
                                             st.rerun()
                                     except Exception as ex_m:
                                         st.error(f"❌ Error al registrar el asiento contable: {ex_m}")
                                     finally:
                                         if conn_update:
                                             conn_update.close()
-
                 # ==========================================
                 # 📜 HISTORIAL DE PAGOS CONCILIADOS Y PARCIALES
                 # ==========================================
