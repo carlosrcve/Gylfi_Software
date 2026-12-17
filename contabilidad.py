@@ -23244,7 +23244,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         """
                         st.markdown(html_asiento, unsafe_allow_html=True)
 
-                        col_btn_p2 = st.columns(1)
+                        (col_btn_p2,) = st.columns(1)
 
                         with col_btn_p2:
                             if st.button(
