@@ -23244,103 +23244,7 @@ elif opcion_menu == "📝 Asientos Contables":
                         """
                         st.markdown(html_asiento, unsafe_allow_html=True)
 
-                        col_btn_p1, col_btn_p2 = st.columns(2)
-
-                        with col_btn_p1:
-                            if st.button(
-                                "📥 Registrar Movimiento en Banco",
-                                type="secondary",
-                                key=f"btn_guardar_banco_mov_{db_actual}",
-                                use_container_width=True,
-                            ):
-                                monto_a_pagar = round(float(monto_abono), 2)
-                                if not referencia_bancaria:
-                                    st.warning("⚠️ Debes introducir obligatoriamente la referencia bancaria del estado de cuenta.")
-                                elif monto_a_pagar <= 0 or monto_a_pagar > saldo_disp + 0.01:
-                                    st.warning("⚠️ El monto del abono debe ser mayor a 0 y no superar el saldo pendiente.")
-                                elif _existe_abono_similar(fila_op_sel["observaciones"], referencia_bancaria, monto_a_pagar):
-                                    st.warning("⚠️ Ya existe un abono registrado en esta orden con esa misma referencia bancaria y monto.")
-                                else:
-                                    conn_bm = None
-                                    try:
-                                        conn_bm = conectar_db(db_actual)
-                                        if conn_bm:
-                                            with conn_bm.cursor() as cur_bm:
-                                                fecha_actual_hoy = datetime.date.today().strftime("%Y-%m-%d")
-                                                nuevo_saldo = max(0.0, round(saldo_disp - monto_a_pagar, 2))
-                                                nuevo_estado = "Conciliado" if nuevo_saldo <= 0.005 else "Pago Parcial"
-
-                                                n_fact_val = str(fila_op_sel["nro_factura"])
-                                                prov_nombre_val = str(fila_op_sel["proveedor"])
-                                                num_abono_seguro, n_comp_fallback = _obtener_siguiente_comp(
-                                                    fila_op_sel["observaciones"],
-                                                    n_fact_val,
-                                                    num_abono_actual,
-                                                )
-                                                n_comp_asiento = obtener_comprobante_factura(conn_bm, db_actual, fila_op_sel, n_comp_fallback)
-                                                bco_reg = info_banco_prev["nombre"] if info_banco_prev else (
-                                                    str(fila_op_sel["banco_prov"]) if fila_op_sel["banco_prov"] else "Banco Emisor"
-                                                )
-
-                                                nueva_obs = _construir_nueva_observacion(
-                                                    fila_op_sel["observaciones"],
-                                                    num_abono_seguro,
-                                                    str(fecha_pago_real),
-                                                    referencia_bancaria,
-                                                    monto_a_pagar,
-                                                    n_comp_asiento,
-                                                    bco_reg,
-                                                )
-
-                                                cur_bm.execute(
-                                                    """
-                                                    INSERT INTO banco_movimientos (
-                                                        banco_nombre, cuenta_numero, fecha_movimiento, referencia,
-                                                        descripcion, monto, estado_conciliacion, asiento_id, fecha_importacion
-                                                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                                                    """,
-                                                    (
-                                                        str(fila_op_sel["banco_prov"]) if fila_op_sel["banco_prov"] else bco_reg,
-                                                        str(fila_op_sel["cuenta_prov"]) if fila_op_sel["cuenta_prov"] else "N/A",
-                                                        str(fecha_pago_real),
-                                                        referencia_bancaria,
-                                                        f"Abono #{num_abono_seguro} Factura #{n_fact_val} - {prov_nombre_val}",
-                                                        -monto_a_pagar,
-                                                        "Pendiente Asiento",
-                                                        n_comp_asiento,
-                                                        fecha_actual_hoy,
-                                                    ),
-                                                )
-
-                                                cur_bm.execute(
-                                                """
-                                                UPDATE ordenes_pago
-                                                SET estado = %s,
-                                                    referencia_banco = %s,
-                                                    fecha_pago = %s,
-                                                    observaciones = %s
-                                                WHERE id = %s AND TRIM(COALESCE(empresa_db, '')) = TRIM(%s)
-                                                """,
-                                                (
-                                                    nuevo_estado,
-                                                    referencia_bancaria,
-                                                    str(fecha_pago_real),
-                                                    nueva_obs,
-                                                    int(fila_op_sel["id"]),
-                                                    str(db_actual),
-                                                ),
-
-                                                )
-                                                conn_bm.commit()
-
-                                            cargar_datos_conciliacion_opt.clear()
-                                            st.session_state[f"op_sel_tab3_{db_actual}"] = int(fila_op_sel["id"])
-                                            st.rerun()
-                                    except Exception as err_bm:
-                                        st.error(f"❌ Error al guardar en banco_movimientos: {err_bm}")
-                                    finally:
-                                        if conn_bm:
-                                            conn_bm.close()
+                        col_btn_p2 = st.columns(1)
 
                         with col_btn_p2:
                             if st.button(
@@ -23513,17 +23417,6 @@ elif opcion_menu == "📝 Asientos Contables":
                     df_conciliados["saldo_pendiente"] = (df_conciliados["monto_neto"] - df_conciliados["monto_abonado"]).clip(lower=0.0).round(2)
 
                     st.markdown(f"📊 Se encontraron **{len(df_conciliados)}** pago(s) registrado(s) en el rango seleccionado.")
-                    st.dataframe(
-                        df_conciliados,
-                        use_container_width=True,
-                        hide_index=True,
-                        column_config={
-                            "monto_neto": st.column_config.NumberColumn("Monto Neto", format="%,.2f", help="Monto neto total de la orden"),
-                            "monto_abonado": st.column_config.NumberColumn("Total Abonado", format="%,.2f", help="Suma de abonos registrados"),
-                            "saldo_pendiente": st.column_config.NumberColumn("Saldo Pendiente", format="%,.2f", help="Saldo pendiente por pagar"),
-                            "observaciones": st.column_config.TextColumn("Historial de Abonos / Observaciones"),
-                        },
-                    )
 
                     st.markdown("#### ⚙️ Modificar o Revertir un Pago Conciliado")
 
