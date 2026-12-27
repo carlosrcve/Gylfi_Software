@@ -20055,7 +20055,6 @@ elif opcion_menu == "📝 Asientos Contables":
                         mask_fecha_nula = fecha_parsed.isna()
 
                         if mask_fecha_nula.any():
-                            # Intenta usar la primera fecha válida del mismo comprobante; si no hay ninguna, usa la fecha del filtro
                             validas = fecha_parsed.dropna()
                             fecha_respaldo = (
                                 validas.iloc[0].date()
@@ -20077,7 +20076,13 @@ elif opcion_menu == "📝 Asientos Contables":
                         )
                         df_diario = df_diario.reset_index(drop=True)
 
-                        st.info(f"Mostrando {len(df_diario)} registros para editar.")
+                        ids_orig = (
+                            pd.to_numeric(df_diario["id"], errors="coerce").dropna().astype(int).tolist()
+                            if "id" in df_diario.columns
+                            else []
+                        )
+
+                        st.info(f"Mostrando {len(df_diario)} registros para editar. Puedes seleccionar filas y borrarlas directamente en la tabla.")
 
                         column_config_dict = {
                             "id": st.column_config.NumberColumn("ID", disabled=True),
@@ -20188,10 +20193,9 @@ elif opcion_menu == "📝 Asientos Contables":
                                         f"❌ El asiento no cuadra. Debe: {formato_contable(t_debe_val)} | Haber: {formato_contable(t_haber_val)}"
                                     )
                                 else:
-                                    df_guardar = df_editado.copy()
+                                    df_guardar = df_editado.copy() if df_editado is not None else pd.DataFrame()
 
-                                    # 1. Eliminar filas vacías (sin cuenta ni montos)
-                                    if "debe" in df_guardar.columns and "haber" in df_guardar.columns:
+                                    if not df_guardar.empty and "debe" in df_guardar.columns and "haber" in df_guardar.columns:
                                         _d = pd.to_numeric(df_guardar["debe"], errors="coerce").fillna(0.0)
                                         _h = pd.to_numeric(df_guardar["haber"], errors="coerce").fillna(0.0)
                                         _cta = (
@@ -20209,30 +20213,31 @@ elif opcion_menu == "📝 Asientos Contables":
                                         mask_valida = (_d > 0) | (_h > 0) | (_cta != "") | (_desc != "")
                                         df_guardar = df_guardar[mask_valida].copy()
 
-                                    if "id" in df_guardar.columns:
-                                        df_guardar["id"] = pd.to_numeric(df_guardar["id"], errors="coerce")
-                                    if "plan_cuentas" in df_guardar.columns:
-                                        cod_puro_validos = (
-                                            df_guardar["plan_cuentas"]
-                                            .fillna("")
-                                            .astype(str)
-                                            .str.split(" - ", n=1)
-                                            .str[0]
-                                            .str.strip()
-                                        )
-                                        df_guardar["plan_cuentas"] = cod_puro_validos.values
-                                    if "fecha" in df_guardar.columns:
-                                        df_guardar["fecha"] = pd.to_datetime(df_guardar["fecha"], errors="coerce").dt.strftime("%Y-%m-%d")
-                                    if "debe" in df_guardar.columns:
-                                        df_guardar["debe"] = pd.to_numeric(df_guardar["debe"], errors="coerce").fillna(0.0).round(2)
-                                    if "haber" in df_guardar.columns:
-                                        df_guardar["haber"] = pd.to_numeric(df_guardar["haber"], errors="coerce").fillna(0.0).round(2)
+                                    if not df_guardar.empty:
+                                        if "id" in df_guardar.columns:
+                                            df_guardar["id"] = pd.to_numeric(df_guardar["id"], errors="coerce")
+                                        if "plan_cuentas" in df_guardar.columns:
+                                            cod_puro_validos = (
+                                                df_guardar["plan_cuentas"]
+                                                .fillna("")
+                                                .astype(str)
+                                                .str.split(" - ", n=1)
+                                                .str[0]
+                                                .str.strip()
+                                            )
+                                            df_guardar["plan_cuentas"] = cod_puro_validos.values
+                                        if "fecha" in df_guardar.columns:
+                                            df_guardar["fecha"] = pd.to_datetime(df_guardar["fecha"], errors="coerce").dt.strftime("%Y-%m-%d")
+                                        if "debe" in df_guardar.columns:
+                                            df_guardar["debe"] = pd.to_numeric(df_guardar["debe"], errors="coerce").fillna(0.0).round(2)
+                                        if "haber" in df_guardar.columns:
+                                            df_guardar["haber"] = pd.to_numeric(df_guardar["haber"], errors="coerce").fillna(0.0).round(2)
 
-                                    exito = actualizar_libro_diario_en_db(db_target, df_guardar)
+                                    exito = actualizar_libro_diario_en_db(db_target, df_guardar, ids_originales=ids_orig)
                                     if exito:
                                         st.cache_data.clear()
                                         st.session_state.pop(key_editor, None)
-                                        st.success("✅ ¡Registros actualizados correctamente en la base de datos!")
+                                        st.success("✅ ¡Registros actualizados y eliminados correctamente en la base de datos!")
                                         st.rerun()
                                     else:
                                         st.error("❌ Error al guardar en la base de datos (actualizar_libro_diario_en_db devolvió False).")
