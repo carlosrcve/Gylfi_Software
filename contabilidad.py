@@ -20179,10 +20179,38 @@ elif opcion_menu == "📝 Asientos Contables":
                                     )
                                 else:
                                     df_guardar = df_editado.copy()
+
+                                    # 1. Eliminar filas vacías (sin cuenta ni montos)
+                                    if "debe" in df_guardar.columns and "haber" in df_guardar.columns:
+                                        _d = pd.to_numeric(df_guardar["debe"], errors="coerce").fillna(0.0)
+                                        _h = pd.to_numeric(df_guardar["haber"], errors="coerce").fillna(0.0)
+                                        _cta = (
+                                            df_guardar.get("cuenta_contable", pd.Series("", index=df_guardar.index))
+                                            .fillna("")
+                                            .astype(str)
+                                            .str.strip()
+                                        )
+                                        _desc = (
+                                            df_guardar.get("descripcion", pd.Series("", index=df_guardar.index))
+                                            .fillna("")
+                                            .astype(str)
+                                            .str.strip()
+                                        )
+                                        mask_valida = (_d > 0) | (_h > 0) | (_cta != "") | (_desc != "")
+                                        df_guardar = df_guardar[mask_valida].copy()
+
                                     if "id" in df_guardar.columns:
                                         df_guardar["id"] = pd.to_numeric(df_guardar["id"], errors="coerce")
                                     if "plan_cuentas" in df_guardar.columns:
-                                        df_guardar["plan_cuentas"] = cod_puro_ser.values
+                                        cod_puro_validos = (
+                                            df_guardar["plan_cuentas"]
+                                            .fillna("")
+                                            .astype(str)
+                                            .str.split(" - ", n=1)
+                                            .str[0]
+                                            .str.strip()
+                                        )
+                                        df_guardar["plan_cuentas"] = cod_puro_validos.values
                                     if "fecha" in df_guardar.columns:
                                         df_guardar["fecha"] = pd.to_datetime(df_guardar["fecha"], errors="coerce").dt.strftime("%Y-%m-%d")
                                     if "debe" in df_guardar.columns:
