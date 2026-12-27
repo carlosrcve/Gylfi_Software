@@ -3403,13 +3403,15 @@ def cargar_asientos_contables_db(df, conn=None):
             except:
                 pass
 
-def actualizar_libro_diario_en_db(db_nombre, df_cambios):
+def actualizar_libro_diario_en_db(db_nombre, df_cambios, ids_originales=None):
     conn = conectar_db(db_nombre)
     if not conn:
         return False
 
     cursor = conn.cursor()
     try:
+        sql_delete = "DELETE FROM asientos_contables WHERE id = %s"
+
         sql_update = """
             UPDATE asientos_contables
             SET n_comprobante = %s, descripcion = %s, fecha = %s,
@@ -3426,11 +3428,11 @@ def actualizar_libro_diario_en_db(db_nombre, df_cambios):
 
         lista_inserts = []
         lista_updates = []
+        ids_presentes = set()
 
         for _, row in df_cambios.iterrows():
             row_id = row.get("id")
 
-            # Limpiar y extraer el código de la cuenta
             plan_val = "" if pd.isna(row.get("plan_cuentas")) else str(row.get("plan_cuentas", "")).strip()
             plan_cuentas_val = plan_val.split(" - ")[0].strip() if " - " in plan_val else plan_val
 
@@ -3450,7 +3452,6 @@ def actualizar_libro_diario_en_db(db_nombre, df_cambios):
 
             es_id_valido = not (pd.isna(row_id) or str(row_id).strip() in ("", "None", "nan", "NaN"))
 
-            # Si no tiene ID y está completamente vacía (sin montos ni descripción/cuenta), la omitimos
             if not es_id_valido and debe == 0.0 and haber == 0.0 and not descripcion and not cuenta_contable:
                 continue
 
@@ -3461,11 +3462,18 @@ def actualizar_libro_diario_en_db(db_nombre, df_cambios):
                     debe, haber
                 ))
             else:
+                id_int = int(float(row_id))
+                ids_presentes.add(id_int)
                 lista_updates.append((
                     n_comprobante, descripcion, fecha,
                     plan_cuentas_val, cuenta_contable, referencia,
-                    debe, haber, int(float(row_id))
+                    debe, haber, id_int
                 ))
+
+        if ids_originales:
+            ids_a_borrar = [(int(i),) for i in set(ids_originales) if int(i) not in ids_presentes]
+            if ids_a_borrar:
+                cursor.executemany(sql_delete, ids_a_borrar)
 
         if lista_inserts:
             cursor.executemany(sql_insert, lista_inserts)
