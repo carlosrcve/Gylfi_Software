@@ -19990,9 +19990,6 @@ elif opcion_menu == "📝 Asientos Contables":
                     )
 
                     df_diario = None
-                    f_inicio = None
-                    f_fin = None
-                    comp_seleccionado = None
                     try:
                         if modo_busqueda == "📅 Rango de Fechas":
                             col1, col2 = st.columns(2)
@@ -20041,8 +20038,8 @@ elif opcion_menu == "📝 Asientos Contables":
                                 df_diario[col_req] = def_val
 
                         df_diario["fecha"] = pd.to_datetime(df_diario["fecha"], errors="coerce").dt.date
-                        df_diario["debe"] = pd.to_numeric(df_diario["debe"], errors="coerce").fillna(0.0).round(2).astype(float)
-                        df_diario["haber"] = pd.to_numeric(df_diario["haber"], errors="coerce").fillna(0.0).round(2).astype(float)
+                        df_diario["debe"] = pd.to_numeric(df_diario["debe"], errors="coerce").fillna(0.0).astype(float)
+                        df_diario["haber"] = pd.to_numeric(df_diario["haber"], errors="coerce").fillna(0.0).astype(float)
                         df_diario["referencia"] = df_diario["referencia"].fillna("").astype(str)
                         df_diario["descripcion"] = df_diario["descripcion"].fillna("").astype(str)
                         df_diario["plan_cuentas"] = df_diario["plan_cuentas"].apply(_normalizar_opcion_plan)
@@ -20073,17 +20070,12 @@ elif opcion_menu == "📝 Asientos Contables":
                             "haber": st.column_config.NumberColumn("Haber", format="%,.2f", min_value=0.0),
                         }
 
-                        if modo_busqueda == "📅 Rango de Fechas":
-                            key_editor = f"editor_diario_mod_{db_target}_{f_inicio}_{f_fin}"
-                        else:
-                            key_editor = f"editor_diario_mod_{db_target}_comp_{comp_seleccionado}"
-
                         df_editado = st.data_editor(
                             df_diario,
                             use_container_width=True,
                             hide_index=True,
                             num_rows="dynamic",
-                            key=key_editor,
+                            key="editor_diario_mod_dinamico",
                             column_config=column_config_dict,
                         )
 
@@ -20110,81 +20102,44 @@ elif opcion_menu == "📝 Asientos Contables":
                                 )
                             else:
                                 cod_puro_ser = pd.Series(dtype=str)
-
-                            debe_ser = (
-                                pd.to_numeric(df_editado["debe"], errors="coerce").fillna(0.0).round(2)
-                                if "debe" in df_editado.columns
-                                else pd.Series(dtype=float)
-                            )
-                            haber_ser = (
-                                pd.to_numeric(df_editado["haber"], errors="coerce").fillna(0.0).round(2)
-                                if "haber" in df_editado.columns
-                                else pd.Series(dtype=float)
-                            )
-                            t_debe_val = round(float(debe_ser.sum()), 2)
-                            t_haber_val = round(float(haber_ser.sum()), 2)
                         else:
                             cod_puro_ser = pd.Series(dtype=str)
-                            t_debe_val = 0.0
-                            t_haber_val = 0.0
 
-                        dif = round(abs(t_debe_val - t_haber_val), 2)
-
-                        if dif >= 0.01 and df_editado is not None and not df_editado.empty:
-                            _df_diag = df_editado.copy()
-                            _df_diag["_debe"] = pd.to_numeric(_df_diag.get("debe", 0), errors="coerce").fillna(0.0).round(2)
-                            _df_diag["_haber"] = pd.to_numeric(_df_diag.get("haber", 0), errors="coerce").fillna(0.0).round(2)
-                            with st.expander("🔎 Ver diagnóstico de descuadre por comprobante"):
-                                if "n_comprobante" in _df_diag.columns:
-                                    res_comp = (
-                                        _df_diag.groupby("n_comprobante", dropna=False)[["_debe", "_haber"]]
-                                        .sum()
-                                        .assign(diferencia=lambda x: (x["_debe"] - x["_haber"]).round(2))
-                                    )
-                                    st.dataframe(res_comp, use_container_width=True)
-                                st.dataframe(
-                                    _df_diag[
-                                        [c for c in ["id", "n_comprobante", "fecha", "cuenta_contable", "_debe", "_haber"] if c in _df_diag.columns]
-                                    ],
-                                    use_container_width=True,
-                                    hide_index=True,
-                                )
-
-                        permitir_descuadre = st.checkbox(
-                            "Permitir guardar cambios aunque exista descuadre (solo para ajustes en proceso)",
-                            value=False,
-                            key=f"chk_permitir_descuadre_{key_editor}",
+                        t_debe_val = float(
+                            pd.to_numeric(df_editado["debe"] if "debe" in df_editado.columns else [], errors="coerce")
+                            .fillna(0.0)
+                            .sum()
                         )
+                        t_haber_val = float(
+                            pd.to_numeric(df_editado["haber"] if "haber" in df_editado.columns else [], errors="coerce")
+                            .fillna(0.0)
+                            .sum()
+                        )
+                        dif = abs(t_debe_val - t_haber_val)
 
                         if st.button("💾 Guardar Cambios", key="btn_guardar_cambios", type="primary"):
                             try:
-                                if dif >= 0.01 and not permitir_descuadre:
+                                if dif >= 0.01:
                                     st.error(
                                         f"❌ El asiento no cuadra. Debe: {formato_contable(t_debe_val)} | Haber: {formato_contable(t_haber_val)}"
                                     )
                                 else:
                                     df_guardar = df_editado.copy()
-                                    if "id" in df_guardar.columns:
-                                        df_guardar["id"] = pd.to_numeric(df_guardar["id"], errors="coerce")
                                     if "plan_cuentas" in df_guardar.columns:
-                                        df_guardar["plan_cuentas"] = cod_puro_ser.values
+                                        df_guardar["plan_cuentas"] = cod_puro_ser
                                     if "fecha" in df_guardar.columns:
-                                        df_guardar["fecha"] = pd.to_datetime(df_guardar["fecha"], errors="coerce").dt.strftime("%Y-%m-%d")
-                                    if "debe" in df_guardar.columns:
-                                        df_guardar["debe"] = pd.to_numeric(df_guardar["debe"], errors="coerce").fillna(0.0).round(2)
-                                    if "haber" in df_guardar.columns:
-                                        df_guardar["haber"] = pd.to_numeric(df_guardar["haber"], errors="coerce").fillna(0.0).round(2)
+                                        df_guardar["fecha"] = df_guardar["fecha"].astype(str)
 
                                     exito = actualizar_libro_diario_en_db(db_target, df_guardar)
                                     if exito:
                                         st.cache_data.clear()
-                                        st.session_state.pop(key_editor, None)
-                                        st.success("✅ ¡Registros actualizados correctamente en la base de datos!")
+                                        st.success("¡Registros actualizados correctamente en la base de datos!")
+                                        st.balloons()
                                         st.rerun()
                                     else:
-                                        st.error("❌ Error al guardar en la base de datos (actualizar_libro_diario_en_db devolvió False).")
+                                        st.error("Error al guardar en la base de datos.")
                             except Exception as e:
-                                st.error(f"❌ Error técnico: {str(e)}")
+                                st.error(f"Error técnico: {str(e)}")
 
                         df_excel = df_editado.copy()
                         if "descripcion" not in df_excel.columns:
