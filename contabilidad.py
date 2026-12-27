@@ -20125,20 +20125,27 @@ elif opcion_menu == "📝 Asientos Contables":
                                     )
                                 else:
                                     df_guardar = df_editado.copy()
+                                    if "id" in df_guardar.columns:
+                                        df_guardar["id"] = pd.to_numeric(df_guardar["id"], errors="coerce")
                                     if "plan_cuentas" in df_guardar.columns:
-                                        df_guardar["plan_cuentas"] = cod_puro_ser
+                                        df_guardar["plan_cuentas"] = cod_puro_ser.values
                                     if "fecha" in df_guardar.columns:
-                                        df_guardar["fecha"] = df_guardar["fecha"].astype(str)
+                                        df_guardar["fecha"] = pd.to_datetime(df_guardar["fecha"], errors="coerce").dt.strftime("%Y-%m-%d")
+                                    if "debe" in df_guardar.columns:
+                                        df_guardar["debe"] = pd.to_numeric(df_guardar["debe"], errors="coerce").fillna(0.0).round(2)
+                                    if "haber" in df_guardar.columns:
+                                        df_guardar["haber"] = pd.to_numeric(df_guardar["haber"], errors="coerce").fillna(0.0).round(2)
 
                                     exito = actualizar_libro_diario_en_db(db_target, df_guardar)
                                     if exito:
                                         st.cache_data.clear()
-                                        st.success("¡Registros actualizados correctamente en la base de datos!")
-                                        st.balloons()
+                                        st.session_state.pop("editor_diario_mod_dinamico", None)
+                                        st.success("✅ ¡Registros actualizados correctamente en la base de datos!")
+                                        st.rerun()
                                     else:
-                                        st.error("Error al guardar en la base de datos.")
+                                        st.error("❌ Error al guardar en la base de datos (actualizar_libro_diario_en_db devolvió False).")
                             except Exception as e:
-                                st.error(f"Error técnico: {str(e)}")
+                                st.error(f"❌ Error técnico: {str(e)}")
 
                         df_excel = df_editado.copy()
                         if "descripcion" not in df_excel.columns:
