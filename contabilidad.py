@@ -3407,65 +3407,75 @@ def actualizar_libro_diario_en_db(db_nombre, df_cambios):
     conn = conectar_db(db_nombre)
     if not conn:
         return False
-        
+
     cursor = conn.cursor()
     try:
         sql_update = """
-            UPDATE asientos_contables 
-            SET n_comprobante = %s, descripcion = %s, fecha = %s, 
-                plan_cuentas = %s, cuenta_contable = %s, referencia = %s, 
-                debe = %s, haber = %s 
+            UPDATE asientos_contables
+            SET n_comprobante = %s, descripcion = %s, fecha = %s,
+                plan_cuentas = %s, cuenta_contable = %s, referencia = %s,
+                debe = %s, haber = %s
             WHERE id = %s
         """
-        
+
         sql_insert = """
-            INSERT INTO asientos_contables 
+            INSERT INTO asientos_contables
             (n_comprobante, descripcion, fecha, plan_cuentas, cuenta_contable, referencia, debe, haber, bloqueado)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0)
         """
-        
+
         lista_inserts = []
         lista_updates = []
-        
+
         for _, row in df_cambios.iterrows():
-            row_id = row.get('id')
-            
+            row_id = row.get("id")
+
             # Limpiar y extraer el código de la cuenta
-            plan_val = str(row.get('plan_cuentas', ''))
-            plan_cuentas_val = plan_val.split(" - ")[0] if " - " in plan_val else plan_val
-            
-            n_comprobante = str(row.get('n_comprobante', '')).strip()
-            descripcion = str(row.get('descripcion', '')).strip()
-            fecha = str(row.get('fecha', '')).strip()
-            cuenta_contable = str(row.get('cuenta_contable', '')).strip()
-            referencia = str(row.get('referencia', '')).strip()
-            debe = float(row.get('debe', 0.0) or 0.0)
-            haber = float(row.get('haber', 0.0) or 0.0)
-            
-            # Clasificar si es un INSERT o un UPDATE
-            if pd.isna(row_id) or str(row_id).strip() in ['', 'None', 'nan']:
+            plan_val = "" if pd.isna(row.get("plan_cuentas")) else str(row.get("plan_cuentas", "")).strip()
+            plan_cuentas_val = plan_val.split(" - ")[0].strip() if " - " in plan_val else plan_val
+
+            n_comprobante = "" if pd.isna(row.get("n_comprobante")) else str(row.get("n_comprobante", "")).strip()
+            descripcion = "" if pd.isna(row.get("descripcion")) else str(row.get("descripcion", "")).strip()
+            cuenta_contable = "" if pd.isna(row.get("cuenta_contable")) else str(row.get("cuenta_contable", "")).strip()
+            referencia = "" if pd.isna(row.get("referencia")) else str(row.get("referencia", "")).strip()
+
+            raw_fecha = row.get("fecha")
+            if pd.isna(raw_fecha) or str(raw_fecha).strip() in ("", "None", "nan", "NaT"):
+                fecha = None
+            else:
+                fecha = str(raw_fecha).strip()[:10]
+
+            debe = round(float(pd.to_numeric(row.get("debe", 0.0), errors="coerce") or 0.0), 2)
+            haber = round(float(pd.to_numeric(row.get("haber", 0.0), errors="coerce") or 0.0), 2)
+
+            es_id_valido = not (pd.isna(row_id) or str(row_id).strip() in ("", "None", "nan", "NaN"))
+
+            # Si no tiene ID y está completamente vacía (sin montos ni descripción/cuenta), la omitimos
+            if not es_id_valido and debe == 0.0 and haber == 0.0 and not descripcion and not cuenta_contable:
+                continue
+
+            if not es_id_valido:
                 lista_inserts.append((
-                    n_comprobante, descripcion, fecha, 
-                    plan_cuentas_val, cuenta_contable, referencia, 
+                    n_comprobante, descripcion, fecha,
+                    plan_cuentas_val, cuenta_contable, referencia,
                     debe, haber
                 ))
             else:
                 lista_updates.append((
-                    n_comprobante, descripcion, fecha, 
-                    plan_cuentas_val, cuenta_contable, referencia, 
-                    debe, haber, int(row_id)
+                    n_comprobante, descripcion, fecha,
+                    plan_cuentas_val, cuenta_contable, referencia,
+                    debe, haber, int(float(row_id))
                 ))
-        
-        # Ejecución masiva optimizada (Muchísimo más rápida)
+
         if lista_inserts:
             cursor.executemany(sql_insert, lista_inserts)
-            
+
         if lista_updates:
             cursor.executemany(sql_update, lista_updates)
-            
+
         conn.commit()
         return True
-        
+
     except Exception as e:
         conn.rollback()
         st.error(f"Error técnico en SQL: {str(e)}")
