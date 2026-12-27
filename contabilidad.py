@@ -19992,6 +19992,7 @@ elif opcion_menu == "📝 Asientos Contables":
                     df_diario = None
                     f_inicio = None
                     f_fin = None
+                    fec_inicio = None
                     comp_seleccionado = None
                     try:
                         if modo_busqueda == "📅 Rango de Fechas":
@@ -20040,7 +20041,21 @@ elif opcion_menu == "📝 Asientos Contables":
                             if col_req not in df_diario.columns:
                                 df_diario[col_req] = def_val
 
-                        df_diario["fecha"] = pd.to_datetime(df_diario["fecha"], errors="coerce").dt.date
+                        fecha_parsed = pd.to_datetime(df_diario["fecha"], errors="coerce")
+                        mask_fecha_nula = fecha_parsed.isna()
+
+                        if mask_fecha_nula.any():
+                            # Intenta usar la primera fecha válida del mismo comprobante; si no hay ninguna, usa la fecha del filtro
+                            validas = fecha_parsed.dropna()
+                            fecha_respaldo = (
+                                validas.iloc[0].date()
+                                if not validas.empty
+                                else (f_inicio if modo_busqueda == "📅 Rango de Fechas" and f_inicio else fec_inicio)
+                            )
+                            df_diario["fecha"] = fecha_parsed.dt.date.fillna(fecha_respaldo)
+                        else:
+                            df_diario["fecha"] = fecha_parsed.dt.date
+
                         df_diario["debe"] = pd.to_numeric(df_diario["debe"], errors="coerce").fillna(0.0).round(2).astype(float)
                         df_diario["haber"] = pd.to_numeric(df_diario["haber"], errors="coerce").fillna(0.0).round(2).astype(float)
                         df_diario["referencia"] = df_diario["referencia"].fillna("").astype(str)
