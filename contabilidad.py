@@ -19990,6 +19990,9 @@ elif opcion_menu == "📝 Asientos Contables":
                     )
 
                     df_diario = None
+                    f_inicio = None
+                    f_fin = None
+                    comp_seleccionado = None
                     try:
                         if modo_busqueda == "📅 Rango de Fechas":
                             col1, col2 = st.columns(2)
@@ -20038,8 +20041,8 @@ elif opcion_menu == "📝 Asientos Contables":
                                 df_diario[col_req] = def_val
 
                         df_diario["fecha"] = pd.to_datetime(df_diario["fecha"], errors="coerce").dt.date
-                        df_diario["debe"] = pd.to_numeric(df_diario["debe"], errors="coerce").fillna(0.0).astype(float)
-                        df_diario["haber"] = pd.to_numeric(df_diario["haber"], errors="coerce").fillna(0.0).astype(float)
+                        df_diario["debe"] = pd.to_numeric(df_diario["debe"], errors="coerce").fillna(0.0).round(2).astype(float)
+                        df_diario["haber"] = pd.to_numeric(df_diario["haber"], errors="coerce").fillna(0.0).round(2).astype(float)
                         df_diario["referencia"] = df_diario["referencia"].fillna("").astype(str)
                         df_diario["descripcion"] = df_diario["descripcion"].fillna("").astype(str)
                         df_diario["plan_cuentas"] = df_diario["plan_cuentas"].apply(_normalizar_opcion_plan)
@@ -20070,12 +20073,17 @@ elif opcion_menu == "📝 Asientos Contables":
                             "haber": st.column_config.NumberColumn("Haber", format="%,.2f", min_value=0.0),
                         }
 
+                        if modo_busqueda == "📅 Rango de Fechas":
+                            key_editor = f"editor_diario_mod_{db_target}_{f_inicio}_{f_fin}"
+                        else:
+                            key_editor = f"editor_diario_mod_{db_target}_comp_{comp_seleccionado}"
+
                         df_editado = st.data_editor(
                             df_diario,
                             use_container_width=True,
                             hide_index=True,
                             num_rows="dynamic",
-                            key="editor_diario_mod_dinamico",
+                            key=key_editor,
                             column_config=column_config_dict,
                         )
 
@@ -20102,20 +20110,25 @@ elif opcion_menu == "📝 Asientos Contables":
                                 )
                             else:
                                 cod_puro_ser = pd.Series(dtype=str)
+
+                            debe_ser = (
+                                pd.to_numeric(df_editado["debe"], errors="coerce").fillna(0.0).round(2)
+                                if "debe" in df_editado.columns
+                                else pd.Series(dtype=float)
+                            )
+                            haber_ser = (
+                                pd.to_numeric(df_editado["haber"], errors="coerce").fillna(0.0).round(2)
+                                if "haber" in df_editado.columns
+                                else pd.Series(dtype=float)
+                            )
+                            t_debe_val = round(float(debe_ser.sum()), 2)
+                            t_haber_val = round(float(haber_ser.sum()), 2)
                         else:
                             cod_puro_ser = pd.Series(dtype=str)
+                            t_debe_val = 0.0
+                            t_haber_val = 0.0
 
-                        t_debe_val = float(
-                            pd.to_numeric(df_editado["debe"] if "debe" in df_editado.columns else [], errors="coerce")
-                            .fillna(0.0)
-                            .sum()
-                        )
-                        t_haber_val = float(
-                            pd.to_numeric(df_editado["haber"] if "haber" in df_editado.columns else [], errors="coerce")
-                            .fillna(0.0)
-                            .sum()
-                        )
-                        dif = abs(t_debe_val - t_haber_val)
+                        dif = round(abs(t_debe_val - t_haber_val), 2)
 
                         if st.button("💾 Guardar Cambios", key="btn_guardar_cambios", type="primary"):
                             try:
@@ -20139,7 +20152,7 @@ elif opcion_menu == "📝 Asientos Contables":
                                     exito = actualizar_libro_diario_en_db(db_target, df_guardar)
                                     if exito:
                                         st.cache_data.clear()
-                                        st.session_state.pop("editor_diario_mod_dinamico", None)
+                                        st.session_state.pop(key_editor, None)
                                         st.success("✅ ¡Registros actualizados correctamente en la base de datos!")
                                         st.rerun()
                                     else:
