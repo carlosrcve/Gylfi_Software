@@ -20130,9 +20130,35 @@ elif opcion_menu == "📝 Asientos Contables":
 
                         dif = round(abs(t_debe_val - t_haber_val), 2)
 
+                        if dif >= 0.01 and df_editado is not None and not df_editado.empty:
+                            _df_diag = df_editado.copy()
+                            _df_diag["_debe"] = pd.to_numeric(_df_diag.get("debe", 0), errors="coerce").fillna(0.0).round(2)
+                            _df_diag["_haber"] = pd.to_numeric(_df_diag.get("haber", 0), errors="coerce").fillna(0.0).round(2)
+                            with st.expander("🔎 Ver diagnóstico de descuadre por comprobante"):
+                                if "n_comprobante" in _df_diag.columns:
+                                    res_comp = (
+                                        _df_diag.groupby("n_comprobante", dropna=False)[["_debe", "_haber"]]
+                                        .sum()
+                                        .assign(diferencia=lambda x: (x["_debe"] - x["_haber"]).round(2))
+                                    )
+                                    st.dataframe(res_comp, use_container_width=True)
+                                st.dataframe(
+                                    _df_diag[
+                                        [c for c in ["id", "n_comprobante", "fecha", "cuenta_contable", "_debe", "_haber"] if c in _df_diag.columns]
+                                    ],
+                                    use_container_width=True,
+                                    hide_index=True,
+                                )
+
+                        permitir_descuadre = st.checkbox(
+                            "Permitir guardar cambios aunque exista descuadre (solo para ajustes en proceso)",
+                            value=False,
+                            key=f"chk_permitir_descuadre_{key_editor}",
+                        )
+
                         if st.button("💾 Guardar Cambios", key="btn_guardar_cambios", type="primary"):
                             try:
-                                if dif >= 0.01:
+                                if dif >= 0.01 and not permitir_descuadre:
                                     st.error(
                                         f"❌ El asiento no cuadra. Debe: {formato_contable(t_debe_val)} | Haber: {formato_contable(t_haber_val)}"
                                     )
